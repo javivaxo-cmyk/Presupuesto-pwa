@@ -4,7 +4,7 @@
  * NO incluye formularios ni botones de captura (se registra vía Atajo de iPhone).
  */
 import { formatMXN, formatShortDateES } from './finance-engine.js';
-import { escapeHtml } from './ui-dashboard.js';
+import { escapeHtml, renderTxIcon } from './ui-dashboard.js';
 
 export function renderTransactionsView(container, state, uiState, onFilterChange) {
   const { quincena, quincenaInfo } = state;
@@ -41,14 +41,27 @@ export function renderTransactionsView(container, state, uiState, onFilterChange
   container.innerHTML = `
     <section class="card filter-bar" aria-label="Filtros de movimientos">
       <div class="kpi-header">
-        <div>
-          <p class="kpi-label">Movimientos de ${escapeHtml(quincenaInfo.shortTitle)}</p>
-          <p class="kpi-subline">Solo lectura · captura mediante tu Atajo iOS</p>
+        <div class="kpi-title-row">
+          <span class="velvet-icon-badge violet" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+            </svg>
+          </span>
+          <div>
+            <p class="kpi-label">Movimientos de ${escapeHtml(quincenaInfo.shortTitle)}</p>
+            <p class="kpi-subline">Solo lectura · captura mediante tu Atajo iOS</p>
+          </div>
         </div>
         <span class="kpi-rank">${filtered.length} reg.</span>
       </div>
 
-      <input id="tx-search" class="input input-sm" type="search" placeholder="Buscar concepto, categoría o nota..." value="${escapeHtml(uiState.txSearch || '')}" />
+      <div class="search-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8" />
+          <line x1="21" y1="21" x2="16.65" y2="16.65" />
+        </svg>
+        <input id="tx-search" class="input input-sm" type="search" placeholder="Buscar concepto, categoría o nota..." value="${escapeHtml(uiState.txSearch || '')}" />
+      </div>
 
       <div class="seg-control" style="width:100%;justify-content:space-between;">
         ${[
@@ -81,6 +94,7 @@ export function renderTransactionsView(container, state, uiState, onFilterChange
               const prefix = tx.tipo === 'Ingreso' ? '+' : (tx.tipo === 'Pago_tarjeta' ? '⇄ ' : '-');
               return `
                 <article class="tx-item">
+                  ${renderTxIcon(tx.tipo)}
                   <div class="tx-main">
                     <div class="tx-name">${escapeHtml(tx.concepto || tx.categoria || 'Movimiento')}</div>
                     <div class="tx-meta">

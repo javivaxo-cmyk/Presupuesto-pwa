@@ -87,7 +87,7 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', resolved);
   const metaTheme = document.getElementById('meta-theme-color');
   if (metaTheme) {
-    metaTheme.setAttribute('content', resolved === 'light' ? '#F3F5F9' : '#090C12');
+    metaTheme.setAttribute('content', resolved === 'light' ? '#EDF7FA' : '#070E18');
   }
 }
 
@@ -246,8 +246,8 @@ function renderSettingsBody() {
       <h3>Apariencia</h3>
       <div class="seg-control" style="width:100%;">
         ${[
-          ['dark', 'Oscuro OLED'],
-          ['light', 'Claro'],
+          ['dark', 'Terciopelo Oscuro'],
+          ['light', 'Terciopelo Claro'],
           ['auto', 'Auto iOS']
         ].map(([val, lbl]) => `
           <button type="button" class="seg-btn ${prefs.theme === val ? 'active' : ''}" data-theme-opt="${val}" style="flex:1;">${lbl}</button>

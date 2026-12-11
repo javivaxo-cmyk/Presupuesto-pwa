@@ -17,10 +17,13 @@ export function renderCardsView(container, state) {
     return `
       <article class="tdc-card ${c.recommendedNow ? 'recommended' : ''}">
         <div class="tdc-top">
-          <div>
-            <div class="tdc-name">${escapeHtml(c.nombre)}</div>
-            <div style="font-size:12px;color:var(--text-muted);">
-              Corte día ${c.diaCorte} · ${escapeHtml(c.usarQuincena || '')}
+          <div class="tdc-brand-row">
+            <span class="tdc-chip" aria-hidden="true"></span>
+            <div>
+              <div class="tdc-name">${escapeHtml(c.nombre)}</div>
+              <div class="tdc-digits tabular">
+                •••• Corte día ${c.diaCorte} · ${escapeHtml(c.usarQuincena || '')}
+              </div>
             </div>
           </div>
           <span class="kpi-rank ${c.recommendedNow ? 'accent' : ''}">
@@ -53,9 +56,18 @@ export function renderCardsView(container, state) {
   container.innerHTML = `
     <section class="card hero-tdc">
       <div class="kpi-header">
-        <div>
-          <p class="kpi-label">Deuda total en tarjetas</p>
-          <p class="kpi-subline">Total actual · sin filtro quincenal</p>
+        <div class="kpi-title-row">
+          <span class="velvet-icon-badge mint" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="3" />
+              <line x1="2" y1="10" x2="22" y2="10" />
+              <line x1="6" y1="15" x2="10" y2="15" />
+            </svg>
+          </span>
+          <div>
+            <p class="kpi-label">Deuda total en tarjetas</p>
+            <p class="kpi-subline">Total actual · sin filtro quincenal</p>
+          </div>
         </div>
         <span class="kpi-rank ${tdc.cobertura.cubreTotal ? 'accent' : 'danger'}">
           ${tdc.cobertura.cubreTotal ? 'Cobertura OK' : 'Revisar liquidez'}
@@ -79,9 +91,18 @@ export function renderCardsView(container, state) {
     </section>
 
     <section class="card">
-      <div class="section-title" style="margin-top:0;margin-bottom:8px;">
-        <span>Cobertura próxima nómina</span>
-        <span style="font-size:12px;color:var(--text-muted);">${escapeHtml(formatShortDateES(tdc.cobertura.fechaPago))}</span>
+      <div class="kpi-header" style="margin-bottom:12px;">
+        <div class="kpi-title-row">
+          <span class="velvet-icon-badge cyan" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+          </span>
+          <div>
+            <p class="kpi-label">Cobertura próxima nómina</p>
+            <p class="kpi-subline">Pago estimado ${escapeHtml(formatShortDateES(tdc.cobertura.fechaPago))}</p>
+          </div>
+        </div>
       </div>
       <div class="collapse-list" style="margin-top:0;">
         <div class="mini-row">
@@ -96,7 +117,7 @@ export function renderCardsView(container, state) {
           <span>(-) Saldo total tarjetas a liquidar</span>
           <span class="tabular" style="color:var(--danger);">-${escapeHtml(formatMXN(tdc.saldoTotal))}</span>
         </div>
-        <div class="mini-row" style="border-color:rgba(16,185,129,0.3);">
+        <div class="mini-row" style="border-color:rgba(45,212,191,0.36);background:linear-gradient(95deg, rgba(45,212,191,0.12), rgba(6,182,212,0.12));">
           <span><strong>(=) Margen tras liquidar</strong></span>
           <span class="tabular" style="font-weight:800;color:${tdc.cobertura.cubreTotal ? 'var(--accent-bright)' : 'var(--danger)'};">
             ${escapeHtml(formatMXN(tdc.cobertura.margenTrasLiquidar))}

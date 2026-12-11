@@ -122,9 +122,24 @@ export function renderScenariosView(container, ctx) {
       <!-- RESUMEN PRINCIPAL DEL ESCENARIO (5e) -->
       <section class="card scenario-sticky" aria-label="Resumen del escenario">
         <div class="kpi-header">
-          <div>
-            <p class="kpi-label">Presupuesto total del escenario</p>
-            <p class="kpi-subline" id="scen-delta-text"></p>
+          <div class="kpi-title-row">
+            <span class="velvet-icon-badge cyan" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="4" y1="21" x2="4" y2="14" />
+                <line x1="4" y1="10" x2="4" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12" y2="3" />
+                <line x1="20" y1="21" x2="20" y2="16" />
+                <line x1="20" y1="12" x2="20" y2="3" />
+                <line x1="1" y1="14" x2="7" y2="14" />
+                <line x1="9" y1="8" x2="15" y2="8" />
+                <line x1="17" y1="16" x2="23" y2="16" />
+              </svg>
+            </span>
+            <div>
+              <p class="kpi-label">Presupuesto total del escenario</p>
+              <p class="kpi-subline" id="scen-delta-text"></p>
+            </div>
           </div>
           <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
             <span class="kpi-rank" id="scen-status-badge">Saludable</span>
@@ -157,10 +172,10 @@ export function renderScenariosView(container, ctx) {
           <div class="stack-seg-save" id="seg-bar-save"></div>
           <div class="stack-seg-deficit" id="seg-bar-deficit"></div>
         </div>
-        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);margin-top:6px;">
-          <span>● Presupuesto</span>
-          <span>● Ahorro</span>
-          <span>● Libre / Déficit</span>
+        <div class="legend-row">
+          <span class="legend-item"><span class="legend-dot" style="background:var(--info);"></span>Presupuesto</span>
+          <span class="legend-item"><span class="legend-dot" style="background:var(--accent-bright);"></span>Ahorro</span>
+          <span class="legend-item"><span class="legend-dot" style="background:var(--danger);"></span>Libre / Déficit</span>
         </div>
       </section>
 
@@ -185,7 +200,16 @@ export function renderScenariosView(container, ctx) {
       <!-- 5a. INGRESO POR NÓMINA -->
       <section class="card">
         <div class="kpi-header">
-          <p class="kpi-label">A · Ingreso por nómina</p>
+          <div class="kpi-title-row">
+            <span class="velvet-icon-badge mint" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="6" width="20" height="12" rx="2" />
+                <circle cx="12" cy="12" r="2" />
+                <path d="M6 12h.01M18 12h.01" />
+              </svg>
+            </span>
+            <p class="kpi-label">A · Ingreso por nómina</p>
+          </div>
           <span class="tabular" style="font-size:13px;font-weight:700;color:var(--accent-bright);" id="scen-nomina-total"></span>
         </div>
 
@@ -215,7 +239,14 @@ export function renderScenariosView(container, ctx) {
       <!-- 5b. INGRESOS EXTRA -->
       <section class="card">
         <div class="kpi-header">
-          <p class="kpi-label">B · Ingresos extra</p>
+          <div class="kpi-title-row">
+            <span class="velvet-icon-badge amber" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+              </svg>
+            </span>
+            <p class="kpi-label">B · Ingresos extra</p>
+          </div>
           <button type="button" class="btn-pill" id="btn-add-extra" style="min-height:32px;padding:4px 10px;">+ Agregar extra</button>
         </div>
 
@@ -236,9 +267,17 @@ export function renderScenariosView(container, ctx) {
       <!-- 5c. PRESUPUESTO EDITABLE A VOLUNTAD -->
       <section class="card">
         <div class="kpi-header">
-          <div>
-            <p class="kpi-label">C · Presupuesto editable</p>
-            <p class="kpi-subline">Agrega, edita o quita conceptos y montos</p>
+          <div class="kpi-title-row">
+            <span class="velvet-icon-badge violet" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
+            </span>
+            <div>
+              <p class="kpi-label">C · Presupuesto editable</p>
+              <p class="kpi-subline">Agrega, edita o quita conceptos y montos</p>
+            </div>
           </div>
         </div>
 
@@ -280,9 +319,18 @@ export function renderScenariosView(container, ctx) {
       <!-- 5d. AHORROS (DEFINIR O QUITAR) -->
       <section class="card">
         <div class="kpi-header">
-          <div>
-            <p class="kpi-label">D · Ahorros del escenario</p>
-            <p class="kpi-subline">${scen.ahorrosActivos !== false ? 'Ahorros activos en el cálculo' : 'Ahorros desactivados ($0.00)'}</p>
+          <div class="kpi-title-row">
+            <span class="velvet-icon-badge magenta" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2V5z" />
+                <path d="M2 9v1c0 1.1.9 2 2 2h1" />
+                <path d="M16 11h.01" />
+              </svg>
+            </span>
+            <div>
+              <p class="kpi-label">D · Ahorros del escenario</p>
+              <p class="kpi-subline">${scen.ahorrosActivos !== false ? 'Ahorros activos en el cálculo' : 'Ahorros desactivados ($0.00)'}</p>
+            </div>
           </div>
           <button type="button" class="switch-btn ${scen.ahorrosActivos !== false ? 'on' : ''}" id="toggle-master-savings" aria-label="Incluir o quitar ahorros"></button>
         </div>

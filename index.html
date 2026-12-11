@@ -9,8 +9,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Finanzas" />
-  <meta name="theme-color" content="#090C12" id="meta-theme-color" />
+  <meta name="theme-color" content="#070E18" id="meta-theme-color" />
   <meta name="format-detection" content="telephone=no" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" />
 
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
@@ -19,12 +23,23 @@
   <link rel="stylesheet" href="./css/styles.css" />
 </head>
 <body>
+  <div class="velvet-ambient" aria-hidden="true">
+    <span class="velvet-orb orb-cyan"></span>
+    <span class="velvet-orb orb-aqua"></span>
+    <span class="velvet-orb orb-mint"></span>
+    <svg class="velvet-grain" xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+      <filter id="velvet-noise">
+        <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" stitchTiles="stitch" />
+      </filter>
+      <rect width="100%" height="100%" filter="url(#velvet-noise)" />
+    </svg>
+  </div>
+
   <div class="app-shell">
     <!-- Header superior fijo con safe-area para Dynamic Island -->
     <header class="app-header">
       <div class="header-row">
         <div class="brand-wrap">
-          <div class="brand-dot" aria-hidden="true"></div>
           <div>
             <h1 class="brand-title">LifeOS Finanzas</h1>
             <p class="sync-meta" id="sync-status-text">Modo Demo</p>
