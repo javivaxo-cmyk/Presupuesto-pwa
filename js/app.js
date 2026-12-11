@@ -43,7 +43,7 @@ const appState = {
   ui: {
     fixedScope: 'quincena',
     showTdcDetail: false,
-    showFixedDetail: false,
+    showFixedDetail: true,
     scenarioPeriod: 'mensual',
     txSearch: '',
     txType: 'ALL',
@@ -291,7 +291,14 @@ function renderSettingsBody() {
           </div>
         `).join('')}
       </section>
-    ` : ''}
+    ` : `
+      <section class="settings-section">
+        <h3>Suscripciones por quincena</h3>
+        <p class="help-text">
+          Si conectaste tu hoja LifeOS y no ves cada suscripción por separado, actualiza tu Apps Script con el último <code>apps-script/Code.gs</code> y publica una <strong>Nueva versión</strong> (para incluir las notas de Presupuesto).
+        </p>
+      </section>
+    `}
   `;
 
   dom.settingsBody.querySelector('#btn-cfg-save')?.addEventListener('click', async () => {
@@ -457,7 +464,14 @@ function bootstrap() {
   }
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    const isLocalHost = ['127.0.0.1', 'localhost'].includes(window.location.hostname);
+    if (isLocalHost) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        for (const r of regs) r.unregister();
+      }).catch(() => {});
+    } else {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
   }
 }
 
