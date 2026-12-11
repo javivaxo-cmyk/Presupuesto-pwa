@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifeos-finanzas-v4';
+const CACHE_NAME = 'lifeos-finanzas-v5';
 const APP_SHELL = [
   './',
   './index.html',
@@ -17,7 +17,10 @@ const APP_SHELL = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-512-maskable.png',
-  './icons/icon.svg'
+  './icons/icon.svg',
+  './icons/mood-happy.png',
+  './icons/mood-neutral.png',
+  './icons/mood-sad.png'
 ];
 
 self.addEventListener('install', (event) => {

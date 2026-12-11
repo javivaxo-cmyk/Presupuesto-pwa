@@ -50,42 +50,34 @@ export function renderTxIcon(tipo) {
   `;
 }
 
-function renderQuincenaDonutSvg(quincena, capPct) {
-  const r = 34;
-  const c = 2 * Math.PI * r;
-  const cred = Math.max(0, Number(quincena.gastoCredito) || 0);
-  const deb = Math.max(0, Number(quincena.gastoDebito) || 0);
-  const vales = Math.max(0, Number(quincena.gastoVales) || 0);
-  const sum = cred + deb + vales;
+function renderQuincenaMoodFace(pctTope, capPct) {
+  let moodKey = 'happy';
+  let caption = 'En rango';
+  let ariaText = `Estatus: En rango (${capPct}% del tope)`;
 
-  const segments = [];
-  if (sum > 0) {
-    const parts = [
-      { val: cred, color: '#22D3EE' },
-      { val: deb, color: '#5EEAD4' },
-      { val: vales, color: '#FBBF5E' }
-    ].filter((p) => p.val > 0);
-
-    let offset = 0;
-    for (const part of parts) {
-      const len = (part.val / sum) * c;
-      segments.push(
-        `<circle cx="44" cy="44" r="${r}" fill="none" stroke="${part.color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${Math.max(1, len - 2).toFixed(2)} ${c.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" />`
-      );
-      offset += len;
-    }
+  if (pctTope > 1) {
+    moodKey = 'sad';
+    caption = 'Excedido';
+    ariaText = `Estatus: Tope excedido (${capPct}% del tope)`;
+  } else if (pctTope >= 0.85) {
+    moodKey = 'neutral';
+    caption = 'Cerca';
+    ariaText = `Estatus: Cerca del tope (${capPct}% del tope)`;
   }
 
   return `
-    <div class="velvet-donut-box" aria-hidden="true">
-      <svg class="velvet-donut-svg" viewBox="0 0 88 88">
-        <circle cx="44" cy="44" r="${r}" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="9" />
-        ${segments.join('')}
-      </svg>
-      <div class="velvet-donut-center">
-        <span class="velvet-donut-pct tabular">${capPct}%</span>
-        <span class="velvet-donut-lbl">tope</span>
+    <div class="velvet-mood-box mood-${moodKey}" role="img" aria-label="${escapeHtml(ariaText)}">
+      <div class="velvet-mood-circle">
+        <img
+          class="velvet-plush-img"
+          src="./icons/mood-${moodKey}.png"
+          alt=""
+          width="76"
+          height="76"
+          decoding="async"
+        />
       </div>
+      <span class="velvet-mood-caption">${escapeHtml(caption)}</span>
     </div>
   `;
 }
@@ -199,14 +191,14 @@ export function renderDashboardView(container, state, uiState, handlers) {
         <span class="kpi-rank ${quincena.pctTope > 1 ? 'danger' : 'info'}">${quincenaCapPct}% del tope</span>
       </div>
 
-      <div class="velvet-donut-wrap">
-        <div class="velvet-donut-main">
+      <div class="velvet-kpi-split">
+        <div class="velvet-kpi-split-main">
           <div class="hero-amount-md tabular">${escapeHtml(formatMXN(quincena.gastoTotal))}</div>
           <p class="kpi-subline tabular">
             Bolsillo: ${escapeHtml(formatMXN(quincena.gastoBolsillo))} vs ref. ${escapeHtml(formatMXN(quincena.topeQuincenalReferencia, { decimals: 0 }))}
           </p>
         </div>
-        ${renderQuincenaDonutSvg(quincena, quincenaCapPct)}
+        ${renderQuincenaMoodFace(quincena.pctTope, quincenaCapPct)}
       </div>
 
       <div class="chip-row">

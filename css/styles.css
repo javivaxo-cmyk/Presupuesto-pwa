@@ -745,59 +745,178 @@ button {
   font-weight: 700;
 }
 
-/* Dona SVG + layout de gasto quincenal */
-.velvet-donut-wrap {
+/* Emoji hiperrealista de peluche animado (feliz / serio / triste) + layout de gasto quincenal */
+.velvet-kpi-split {
   display: flex;
   align-items: center;
   gap: 14px;
   margin-top: 8px;
 }
 
-.velvet-donut-main {
+.velvet-kpi-split-main {
   flex: 1;
   min-width: 0;
 }
 
-.velvet-donut-box {
-  position: relative;
-  width: 88px;
-  height: 88px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.velvet-donut-svg {
-  width: 88px;
-  height: 88px;
-  transform: rotate(-90deg);
-  filter: drop-shadow(0 6px 14px rgba(6, 182, 212, 0.25));
-}
-
-.velvet-donut-center {
-  position: absolute;
-  inset: 0;
+.velvet-mood-box {
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.velvet-mood-circle {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
   justify-content: center;
-  text-align: center;
-  pointer-events: none;
+  cursor: pointer;
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.velvet-donut-pct {
-  font-size: 15px;
-  font-weight: 800;
-  line-height: 1;
-  color: var(--text);
+.velvet-mood-circle::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  z-index: 0;
+  opacity: 0.72;
+  filter: blur(8px);
+  transition: opacity 0.25s ease;
 }
 
-.velvet-donut-lbl {
-  font-size: 9.5px;
-  font-weight: 600;
-  color: var(--text-muted);
-  margin-top: 2px;
+.velvet-plush-img {
+  position: relative;
+  z-index: 1;
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  -webkit-user-drag: none;
+  transform-origin: center 78%;
+  will-change: transform, filter;
+  filter: drop-shadow(0 8px 14px rgba(2, 10, 20, 0.45));
+}
+
+.velvet-mood-circle:hover .velvet-plush-img,
+.velvet-mood-circle:active .velvet-plush-img {
+  transform: scale(1.10, 0.90) translateY(2px);
+}
+
+.velvet-mood-caption {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.velvet-mood-box.mood-happy {
+  color: var(--cyan-bright);
+}
+
+.velvet-mood-box.mood-happy .velvet-mood-circle::before {
+  background: radial-gradient(circle, rgba(94, 234, 212, 0.42), rgba(6, 182, 212, 0.12) 65%, transparent 75%);
+}
+
+.velvet-mood-box.mood-happy .velvet-plush-img {
+  animation: plushHappy 2.6s ease-in-out infinite;
+}
+
+.velvet-mood-box.mood-neutral {
+  color: var(--warn);
+}
+
+.velvet-mood-box.mood-neutral .velvet-mood-circle::before {
+  background: radial-gradient(circle, rgba(251, 191, 94, 0.38), rgba(245, 158, 11, 0.12) 65%, transparent 75%);
+}
+
+.velvet-mood-box.mood-neutral .velvet-plush-img {
+  animation: plushNeutral 3.4s ease-in-out infinite;
+}
+
+.velvet-mood-box.mood-sad {
+  color: var(--danger);
+}
+
+.velvet-mood-box.mood-sad .velvet-mood-circle::before {
+  background: radial-gradient(circle, rgba(251, 113, 133, 0.40), rgba(225, 29, 72, 0.14) 65%, transparent 75%);
+}
+
+.velvet-mood-box.mood-sad .velvet-plush-img {
+  animation: plushSad 3.2s ease-in-out infinite;
+}
+
+@keyframes plushHappy {
+  0%, 100% {
+    transform: translateY(0) rotate(-2deg) scale(1, 1);
+    filter: drop-shadow(0 8px 14px rgba(6, 182, 212, 0.32));
+  }
+  25% {
+    transform: translateY(-5px) rotate(3deg) scale(0.97, 1.04);
+    filter: drop-shadow(0 12px 18px rgba(94, 234, 212, 0.42));
+  }
+  50% {
+    transform: translateY(1px) rotate(0deg) scale(1.04, 0.95);
+    filter: drop-shadow(0 6px 12px rgba(6, 182, 212, 0.28));
+  }
+  75% {
+    transform: translateY(-4px) rotate(-3deg) scale(0.98, 1.03);
+    filter: drop-shadow(0 11px 16px rgba(94, 234, 212, 0.38));
+  }
+}
+
+@keyframes plushNeutral {
+  0%, 100% {
+    transform: translateY(0) rotate(-2.2deg) scale(1, 1);
+    filter: drop-shadow(0 8px 14px rgba(245, 158, 11, 0.26));
+  }
+  50% {
+    transform: translateY(-2.5px) rotate(2.4deg) scale(1.02, 0.98);
+    filter: drop-shadow(0 10px 18px rgba(251, 191, 94, 0.36));
+  }
+}
+
+@keyframes plushSad {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg) scale(1, 1);
+    filter: drop-shadow(0 7px 12px rgba(225, 29, 72, 0.28));
+  }
+  45% {
+    transform: translateY(3px) rotate(-1.6deg) scale(1.03, 0.95);
+    filter: drop-shadow(0 5px 10px rgba(251, 113, 133, 0.34));
+  }
+  60% {
+    transform: translateY(2px) rotate(1.4deg) scale(1.01, 0.97);
+  }
+  80% {
+    transform: translateY(-1px) rotate(-0.8deg) scale(0.99, 1.01);
+  }
+}
+
+:root[data-theme="light"] .velvet-mood-box.mood-happy {
+  color: #0E7490;
+}
+
+:root[data-theme="light"] .velvet-mood-box.mood-neutral {
+  color: #B45309;
+}
+
+:root[data-theme="light"] .velvet-mood-box.mood-sad {
+  color: #BE123C;
+}
+
+:root[data-theme="light"] .velvet-plush-img {
+  filter: drop-shadow(0 8px 14px rgba(8, 110, 145, 0.22));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .velvet-mood-box .velvet-plush-img {
+    animation: none !important;
+  }
 }
 
 /* Mini barras verticales de presupuesto (inspiradas en Card Balance history) */
