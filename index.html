@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="es-MX" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+  <title>LifeOS Finanzas</title>
+
+  <!-- iOS / iPhone 16e PWA -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Finanzas" />
+  <meta name="theme-color" content="#090C12" id="meta-theme-color" />
+  <meta name="format-detection" content="telephone=no" />
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header superior fijo con safe-area para Dynamic Island -->
+    <header class="app-header">
+      <div class="header-row">
+        <div class="brand-wrap">
+          <div class="brand-dot" aria-hidden="true"></div>
+          <div>
+            <h1 class="brand-title">LifeOS Finanzas</h1>
+            <p class="sync-meta" id="sync-status-text">Modo Demo</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="icon-btn" id="btn-refresh" aria-label="Sincronizar con Drive" title="Sincronizar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="btn-settings" aria-label="Configuración" title="Configuración">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.84 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.67 0-1.25.4-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Selector de quincena (oculto en Escenarios) -->
+      <div class="quincena-bar" id="quincena-bar">
+        <button type="button" class="q-nav-btn" id="btn-q-prev" aria-label="Quincena anterior">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
+        </button>
+        <button type="button" class="q-center-pill" id="btn-q-current" title="Volver a la quincena actual">
+          <span class="q-title" id="q-title-label">Quincena</span>
+          <span class="q-subtitle" id="q-range-label">Cargando...</span>
+        </button>
+        <button type="button" class="q-nav-btn" id="btn-q-next" aria-label="Quincena siguiente">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Indicador de pull-to-refresh -->
+    <div class="pull-indicator" id="pull-indicator" aria-hidden="true">
+      <span class="pull-spinner"></span>
+      <span id="pull-text">Desliza para actualizar</span>
+    </div>
+
+    <!-- Contenido principal de la vista activa -->
+    <main class="view-root" id="view-root" tabindex="-1"></main>
+
+    <!-- Barra de navegación inferior estilo iOS -->
+    <nav class="tab-bar" aria-label="Navegación principal">
+      <button type="button" class="tab-btn active" data-tab="inicio">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="9" rx="2" />
+          <rect x="14" y="3" width="7" height="5" rx="2" />
+          <rect x="14" y="12" width="7" height="9" rx="2" />
+          <rect x="3" y="16" width="7" height="5" rx="2" />
+        </svg>
+        <span>Inicio</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="tarjetas">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="5" width="20" height="14" rx="3" />
+          <line x1="2" y1="10" x2="22" y2="10" />
+          <line x1="6" y1="15" x2="10" y2="15" />
+        </svg>
+        <span>Tarjetas</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="escenarios">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="21" x2="4" y2="14" />
+          <line x1="4" y1="10" x2="4" y2="3" />
+          <line x1="12" y1="21" x2="12" y2="12" />
+          <line x1="12" y1="8" x2="12" y2="3" />
+          <line x1="20" y1="21" x2="20" y2="16" />
+          <line x1="20" y1="12" x2="20" y2="3" />
+          <line x1="1" y1="14" x2="7" y2="14" />
+          <line x1="9" y1="8" x2="15" y2="8" />
+          <line x1="17" y1="16" x2="23" y2="16" />
+        </svg>
+        <span>Escenarios</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="movimientos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="8" y1="6" x2="21" y2="6" />
+          <line x1="8" y1="12" x2="21" y2="12" />
+          <line x1="8" y1="18" x2="21" y2="18" />
+          <circle cx="4" cy="6" r="1" fill="currentColor" />
+          <circle cx="4" cy="12" r="1" fill="currentColor" />
+          <circle cx="4" cy="18" r="1" fill="currentColor" />
+        </svg>
+        <span>Movimientos</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Modal Bottom Sheet de Configuración -->
+  <div class="sheet-backdrop hidden" id="settings-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="sheet-panel">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 id="settings-title">Configuración</h2>
+        <button type="button" class="btn-text" id="btn-close-settings">Listo</button>
+      </div>
+      <div class="sheet-body" id="settings-body"></div>
+    </div>
+  </div>
+
+  <div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

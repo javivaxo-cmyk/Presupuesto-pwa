@@ -1,0 +1,242 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  computeDashboardState,
+  computeFixedExpenses,
+  computeQuincenaSummary,
+  computeTdcSummary,
+  evaluateScenario,
+  getActiveQuincena,
+  getQuincenaRange,
+  shiftQuincena,
+  workdayPrev
+} from '../js/finance-engine.js';
+
+test('workdayPrev replica WORKDAY.INTL(fecha, -1) ajustando fines de semana al viernes', () => {
+  // 1 dic 2026 es martes -> lunes 30 nov 2026
+  assert.equal(workdayPrev('2026-12-01'), '2026-11-30');
+  // 16 nov 2026 es lunes -> viernes 13 nov 2026
+  assert.equal(workdayPrev('2026-11-16'), '2026-11-13');
+  // 16 dic 2026 es miércoles -> martes 15 dic 2026
+  assert.equal(workdayPrev('2026-12-16'), '2026-12-15');
+  // 1 ene 2027 es viernes -> jueves 31 dic 2026
+  assert.equal(workdayPrev('2027-01-01'), '2026-12-31');
+  // 1 feb 2027 es lunes -> viernes 29 ene 2027
+  assert.equal(workdayPrev('2027-02-01'), '2027-01-29');
+});
+
+test('getQuincenaRange calcula rangos [start, end) exactos para dic 2026 y ene 2027', () => {
+  const decQ1 = getQuincenaRange(2026, 12, 1);
+  assert.equal(decQ1.start, '2026-11-30');
+  assert.equal(decQ1.end, '2026-12-15');
+  assert.equal(decQ1.payday, '2026-12-15');
+
+  const decQ2 = getQuincenaRange(2026, 12, 2);
+  assert.equal(decQ2.start, '2026-12-15');
+  assert.equal(decQ2.end, '2026-12-31');
+  assert.equal(decQ2.payday, '2026-12-31');
+
+  const janQ1 = getQuincenaRange(2027, 1, 1);
+  assert.equal(janQ1.start, '2026-12-31');
+  assert.equal(janQ1.end, '2027-01-15');
+});
+
+test('getActiveQuincena cambia justo el día de nómina', () => {
+  assert.deepEqual(
+    { y: getActiveQuincena('2026-11-29').year, m: getActiveQuincena('2026-11-29').month, q: getActiveQuincena('2026-11-29').q },
+    { y: 2026, m: 11, q: 2 }
+  );
+  assert.deepEqual(
+    { y: getActiveQuincena('2026-11-30').year, m: getActiveQuincena('2026-11-30').month, q: getActiveQuincena('2026-11-30').q },
+    { y: 2026, m: 12, q: 1 }
+  );
+  assert.deepEqual(
+    { y: getActiveQuincena('2026-12-14').year, m: getActiveQuincena('2026-12-14').month, q: getActiveQuincena('2026-12-14').q },
+    { y: 2026, m: 12, q: 1 }
+  );
+  assert.deepEqual(
+    { y: getActiveQuincena('2026-12-15').year, m: getActiveQuincena('2026-12-15').month, q: getActiveQuincena('2026-12-15').q },
+    { y: 2026, m: 12, q: 2 }
+  );
+  assert.deepEqual(
+    { y: getActiveQuincena('2026-12-31').year, m: getActiveQuincena('2026-12-31').month, q: getActiveQuincena('2026-12-31').q },
+    { y: 2027, m: 1, q: 1 }
+  );
+});
+
+test('shiftQuincena navega correctamente hacia adelante y atrás entre años', () => {
+  const q1 = getQuincenaRange(2026, 12, 1);
+  const prev = shiftQuincena(q1, -1);
+  assert.equal(prev.year, 2026);
+  assert.equal(prev.month, 11);
+  assert.equal(prev.q, 2);
+
+  const q2 = shiftQuincena(q1, 1);
+  assert.equal(q2.year, 2026);
+  assert.equal(q2.month, 12);
+  assert.equal(q2.q, 2);
+
+  const nextJan = shiftQuincena(q2, 1);
+  assert.equal(nextJan.year, 2027);
+  assert.equal(nextJan.month, 1);
+  assert.equal(nextJan.q, 1);
+});
+
+function createSyntheticDataset() {
+  return {
+    reglas: {
+      topeMensual: 18500,
+      rentaQ1: 3180,
+      prestamoQuincena: 1959.27,
+      gasolina: 2400,
+      gym: 600,
+      telefonia: 209,
+      suscripcion: 1217,
+      extraPrestamo: 700,
+      nominaEstimada: 10670,
+      efectivoAdicional: 0,
+      saldoConciliado: 5000,
+      ultimaFilaConciliada: 10
+    },
+    tarjetas: [
+      { nombre: 'BBVA AZUL', diaCorte: 17, usarQuincena: 'Primer quincena', limite: 20000, saldoActual: 1000 },
+      { nombre: 'KLAR', diaCorte: 1, usarQuincena: 'Segunda quincena', limite: 10000, saldoActual: 4000 }
+    ],
+    presupuesto: [
+      { grupo: 'Fijos', concepto: 'Renta', categoriaTx: 'Renta', tope: 3180 },
+      { grupo: 'Discrecional', concepto: 'Social', categoriaTx: 'Social', tope: 1000 }
+    ],
+    transacciones: [
+      // Regulador año 2000 debe ignorarse en gasto de quincena
+      { rowIndex: 2, fechaISO: '2000-01-01', fechaBudgetISO: '2000-01-01', concepto: 'Regulador', monto: 5000, tipo: 'Gasto', cuenta: 'KLAR', categoria: 'Otro' },
+      // Fila <= 10 (ya incluida en saldoConciliado)
+      { rowIndex: 9, fechaISO: '2026-11-30', fechaBudgetISO: '2026-11-30', concepto: 'Préstamo Q1', monto: 1959.27, tipo: 'Gasto', cuenta: 'Debito', categoria: 'Prestamo' },
+      { rowIndex: 10, fechaISO: '2026-12-02', fechaBudgetISO: '2026-12-02', concepto: 'Renta', monto: 3000, tipo: 'Gasto', cuenta: 'Debito', categoria: 'Renta' },
+      // Filas > 10 posteriores a la conciliación
+      { rowIndex: 11, fechaISO: '2026-12-03', fechaBudgetISO: '2026-12-03', concepto: 'Gasolina', monto: 600, tipo: 'Gasto', cuenta: 'BBVA', categoria: 'Gasolina' },
+      { rowIndex: 12, fechaISO: '2026-12-05', fechaBudgetISO: '2026-12-05', concepto: 'Suscripción', monto: 500, tipo: 'Gasto', cuenta: 'KLAR', categoria: 'Suscripcion' },
+      { rowIndex: 13, fechaISO: '2026-12-06', fechaBudgetISO: '2026-12-06', concepto: 'Abono KLAR', monto: 300, tipo: 'Pago_tarjeta', cuenta: 'KLAR', categoria: 'Otro' },
+      { rowIndex: 14, fechaISO: '2026-12-07', fechaBudgetISO: '2026-12-07', concepto: 'Despensa vales', monto: 400, tipo: 'Gasto', cuenta: 'Vales de despensa', categoria: 'Despensa' }
+    ]
+  };
+}
+
+test('computeTdcSummary ignora filtro de quincena y calcula saldo conciliado + movimientos posteriores', () => {
+  const data = createSyntheticDataset();
+  const qDec1 = getQuincenaRange(2026, 12, 1);
+  const qNov1 = getQuincenaRange(2026, 11, 1);
+
+  const res1 = computeTdcSummary(data, qDec1);
+  const res2 = computeTdcSummary(data, qNov1);
+
+  // 5000 + 600 (BBVA) + 500 (KLAR) - 300 (Pago_tarjeta KLAR) = 5800
+  assert.equal(res1.saldoTotal, 5800);
+  assert.equal(res2.saldoTotal, 5800);
+
+  // BBVA AZUL: 1000 + 600 = 1600; KLAR: 4000 + 500 - 300 = 4200
+  const bbva = res1.cards.find((c) => c.nombre === 'BBVA AZUL');
+  const klar = res1.cards.find((c) => c.nombre === 'KLAR');
+  assert.equal(bbva.saldoVivo, 1600);
+  assert.equal(klar.saldoVivo, 4200);
+  assert.equal(bbva.recommendedNow, true);
+  assert.equal(klar.recommendedNow, false);
+});
+
+test('computeQuincenaSummary excluye Pago_tarjeta y reguladores y separa crédito/débito/vales', () => {
+  const data = createSyntheticDataset();
+  const qDec1 = getQuincenaRange(2026, 12, 1);
+  const qSummary = computeQuincenaSummary(data, qDec1, '2026-12-10');
+
+  // Gastos Q1: 1959.27 (Debito) + 3000 (Debito) + 600 (BBVA) + 500 (KLAR) + 400 (Vales) = 6459.27
+  assert.equal(qSummary.gastoTotal, 6459.27);
+  assert.equal(qSummary.gastoCredito, 1100);
+  assert.equal(qSummary.gastoDebito, 4959.27);
+  assert.equal(qSummary.gastoVales, 400);
+  assert.equal(qSummary.gastoBolsillo, 6059.27);
+  assert.equal(qSummary.abonosTarjetas, 300);
+  assert.equal(qSummary.diasRestantes, 5); // 10 dic al 15 dic
+});
+
+test('computeFixedExpenses respeta Finanzas!B19 en el mes y calendario de quincenas', () => {
+  const data = createSyntheticDataset();
+  const qDec1 = getQuincenaRange(2026, 12, 1);
+  const fijosQ1 = computeFixedExpenses(data, qDec1);
+
+  // Renta pagada (3000 > 0 -> 0 pendiente)
+  // Préstamo Q1 pagado (1959.27 > 0 -> 0 en Q1, 1959.27 en Q2)
+  // Gasolina: meta Q1 = 1200, pagado Q1 = 600 -> 600 en Q1, 1800 en mes
+  // Suscripción: meta Q1 = 608.50, pagado Q1 = 500 -> 108.50 en Q1, 717 en mes
+  // Extra préstamo: meta Q1 = 350, pagado Q1 = 0 -> 350 en Q1, 700 en mes
+  // Gym (Q2) = 0 en Q1, 600 en mes; Telefonía (Q2) = 0 en Q1, 209 en mes
+  assert.equal(fijosQ1.pendienteQuincena, 1058.5);
+  assert.equal(fijosQ1.pendienteMes, 5985.27);
+
+  // En Q2 todo lo pendiente restante del mes debe aparecer pendiente en Q2
+  const qDec2 = getQuincenaRange(2026, 12, 2);
+  const fijosQ2 = computeFixedExpenses(data, qDec2);
+  assert.equal(fijosQ2.pendienteQuincena, 5985.27);
+  assert.equal(fijosQ2.pendienteMes, 5985.27);
+});
+
+test('evaluateScenario modela nómina (2 o 3 quincenas), extras, presupuesto editable y ahorros', () => {
+  const scenario = {
+    nombre: 'Prueba 3 quincenas',
+    nominaQuincenal: 10000,
+    quincenasMes: 3,
+    ingresosExtra: [
+      { id: 'e1', concepto: 'Bono', monto: 2000, activo: true },
+      { id: 'e2', concepto: 'Desactivado', monto: 5000, activo: false }
+    ],
+    presupuesto: [
+      { id: 'b1', grupo: 'Fijos', concepto: 'Renta', monto: 3500, activo: true },
+      { id: 'b2', grupo: 'Despensa', concepto: 'Despensa', monto: 4000, activo: true },
+      { id: 'b3', grupo: 'Discrecional', concepto: 'Ocio', monto: 1500, activo: false }
+    ],
+    ahorrosActivos: true,
+    ahorros: [
+      { id: 's1', nombre: 'Fondo fijo', modo: 'fixed', valor: 2500, activo: true },
+      { id: 's2', nombre: 'Meta % excedente', modo: 'percent_surplus', valor: 50, activo: true }
+    ]
+  };
+
+  const res = evaluateScenario(scenario, 18500);
+  // Ingresos: 10000 * 3 + 2000 = 32000
+  assert.equal(res.nominaTotal, 30000);
+  assert.equal(res.extrasTotal, 2000);
+  assert.equal(res.ingresosTotales, 32000);
+
+  // Presupuesto total activo: 3500 + 4000 = 7500
+  assert.equal(res.presupuestoTotal, 7500);
+  assert.equal(res.deltaVsLifeOS, -11000);
+
+  // Excedente antes de ahorro: 32000 - 7500 = 24500
+  // Ahorros: 2500 + 50% de 24500 (12250) = 14750
+  assert.equal(res.ahorroTotal, 14750);
+  assert.equal(res.balanceLibre, 9750);
+  assert.equal(res.estado, 'healthy');
+
+  // Si se quitan los ahorros (ahorrosActivos = false)
+  const sinAhorro = evaluateScenario({ ...scenario, ahorrosActivos: false }, 18500);
+  assert.equal(sinAhorro.ahorroTotal, 0);
+  assert.equal(sinAhorro.balanceLibre, 24500);
+
+  // Déficit cuando presupuesto excede ingresos
+  const deficit = evaluateScenario({
+    ...scenario,
+    quincenasMes: 2,
+    ingresosExtra: [],
+    presupuesto: [{ id: 'x', grupo: 'Fijos', concepto: 'Todo', monto: 22000, activo: true }],
+    ahorrosActivos: false
+  });
+  assert.equal(deficit.estado, 'deficit');
+  assert.equal(deficit.balanceLibre, -2000);
+});
+
+test('computeDashboardState integra el pipeline completo sin errores', () => {
+  const data = createSyntheticDataset();
+  const state = computeDashboardState(data, getQuincenaRange(2026, 12, 1), { todayISO: '2026-12-10' });
+  assert.equal(state.tdc.saldoTotal, 5800);
+  assert.equal(state.quincena.gastoTotal, 6459.27);
+  assert.equal(state.fijos.pendienteQuincena, 1058.5);
+});

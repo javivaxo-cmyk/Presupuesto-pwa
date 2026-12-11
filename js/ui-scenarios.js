@@ -1,0 +1,600 @@
+/**
+ * Vista Escenarios (Simulador What-If):
+ * Permite jugar libremente con:
+ *  a) Ingreso por nómina (quincenal + 2 o 3 quincenas)
+ *  b) Ingresos extra (agregar, editar, activar/desactivar, quitar)
+ *  c) Todo el presupuesto (agregar, editar o quitar conceptos y montos)
+ *  d) Definir o quitar ahorros (toggle maestro + metas fijas o %)
+ *  e) Mostrar el Presupuesto Total del escenario, ahorro, ingresos y balance libre.
+ */
+import {
+  buildScenarioFromLifeOS,
+  evaluateScenario,
+  formatMXN,
+  toNumber
+} from './finance-engine.js';
+import { escapeHtml } from './ui-dashboard.js';
+
+const PRESUPUESTO_GRUPOS = ['Fijos', 'Despensa', 'Extra préstamo', 'Discrecional', 'Otros'];
+
+const TRASH_SVG = `
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <polyline points="3 6 5 6 21 6"></polyline>
+  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+  <path d="M10 11v6"></path>
+  <path d="M14 11v6"></path>
+</svg>`;
+
+export function renderScenariosView(container, ctx) {
+  const { scenariosState, liveData, uiState, onSaveScenarios, onShowToast } = ctx;
+  const viewPeriod = uiState.scenarioPeriod === 'quincenal' ? 'quincenal' : 'mensual';
+
+  const getActive = () =>
+    scenariosState.list.find((s) => s.id === scenariosState.activeId) || scenariosState.list[0];
+
+  const liveMonthlyTotal = (liveData?.presupuesto || []).reduce((acc, i) => acc + toNumber(i.tope), 0);
+
+  const persist = () => {
+    onSaveScenarios({ ...scenariosState });
+  };
+
+  // Actualiza SOLO el resumen superior y subtotales sin destruir el input enfocado
+  const refreshLiveMetrics = () => {
+    const scen = getActive();
+    const res = evaluateScenario(scen, liveMonthlyTotal);
+    const isQ = viewPeriod === 'quincenal';
+
+    const presShown = isQ ? res.porQuincena.presupuesto : res.presupuestoTotal;
+    const ingShown = isQ ? res.porQuincena.ingresos : res.ingresosTotales;
+    const savShown = isQ ? res.porQuincena.ahorro : res.ahorroTotal;
+    const freeShown = isQ ? res.porQuincena.libre : res.balanceLibre;
+
+    const elPres = container.querySelector('#scen-hero-presupuesto');
+    const elIng = container.querySelector('#scen-kpi-ingresos');
+    const elSav = container.querySelector('#scen-kpi-ahorro');
+    const elFree = container.querySelector('#scen-kpi-libre');
+    const elStatus = container.querySelector('#scen-status-badge');
+    const elDelta = container.querySelector('#scen-delta-text');
+    const elNominaTotal = container.querySelector('#scen-nomina-total');
+
+    if (elPres) elPres.textContent = formatMXN(presShown);
+    if (elIng) elIng.textContent = formatMXN(ingShown);
+    if (elSav) elSav.textContent = formatMXN(savShown);
+    if (elFree) {
+      elFree.textContent = formatMXN(freeShown);
+      elFree.style.color = res.estado === 'deficit' ? 'var(--danger)' : (res.estado === 'tight' ? 'var(--warn)' : 'var(--accent-bright)');
+    }
+    if (elNominaTotal) {
+      elNominaTotal.textContent = `${formatMXN(res.nominaTotal)} / mes`;
+    }
+    if (elStatus) {
+      elStatus.className = `kpi-rank ${res.estado === 'deficit' ? 'danger' : (res.estado === 'tight' ? 'warn' : 'accent')}`;
+      elStatus.textContent = res.estado === 'deficit'
+        ? 'Déficit'
+        : (res.estado === 'tight' ? 'Ajustado' : 'Saludable');
+    }
+    if (elDelta) {
+      if (liveMonthlyTotal > 0) {
+        elDelta.textContent = `Vs LifeOS actual (${formatMXN(liveMonthlyTotal, { decimals: 0 })}): ${formatMXN(res.deltaVsLifeOS, { showPlus: true, decimals: 0 })}/mes`;
+      } else {
+        elDelta.textContent = isQ ? 'Vista prorrateada por quincena' : 'Total mensual del escenario';
+      }
+    }
+
+    // Barra apilada
+    const denom = Math.max(res.ingresosTotales, res.totalComprometido, 1);
+    const pctBudget = Math.min(100, (res.presupuestoTotal / denom) * 100);
+    const pctSave = Math.min(100 - pctBudget, (res.ahorroTotal / denom) * 100);
+    const pctDeficit = res.balanceLibre < 0 ? Math.min(100, (Math.abs(res.balanceLibre) / denom) * 100) : 0;
+
+    const segB = container.querySelector('#seg-bar-budget');
+    const segS = container.querySelector('#seg-bar-save');
+    const segD = container.querySelector('#seg-bar-deficit');
+    if (segB) segB.style.width = `${pctBudget.toFixed(1)}%`;
+    if (segS) segS.style.width = `${pctSave.toFixed(1)}%`;
+    if (segD) segD.style.width = `${pctDeficit.toFixed(1)}%`;
+
+    // Subtotales por grupo y ahorros calculados
+    for (const grp of PRESUPUESTO_GRUPOS) {
+      const elGrp = container.querySelector(`[data-group-subtotal="${grp}"]`);
+      if (elGrp) elGrp.textContent = formatMXN(res.presupuestoPorGrupo[grp] || 0);
+    }
+
+    for (const sd of res.ahorrosDetalle) {
+      const elSd = container.querySelector(`[data-saving-calc="${sd.id}"]`);
+      if (elSd) elSd.textContent = `= ${formatMXN(sd.montoCalculado)}`;
+    }
+  };
+
+  const fullRender = () => {
+    const scen = getActive();
+    const res = evaluateScenario(scen, liveMonthlyTotal);
+
+    // Agrupar conceptos del presupuesto
+    const grouped = {};
+    for (const grp of PRESUPUESTO_GRUPOS) grouped[grp] = [];
+    for (const item of scen.presupuesto || []) {
+      const grp = PRESUPUESTO_GRUPOS.includes(item.grupo) ? item.grupo : 'Otros';
+      grouped[grp].push(item);
+    }
+
+    container.innerHTML = `
+      <!-- RESUMEN PRINCIPAL DEL ESCENARIO (5e) -->
+      <section class="card scenario-sticky" aria-label="Resumen del escenario">
+        <div class="kpi-header">
+          <div>
+            <p class="kpi-label">Presupuesto total del escenario</p>
+            <p class="kpi-subline" id="scen-delta-text"></p>
+          </div>
+          <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
+            <span class="kpi-rank" id="scen-status-badge">Saludable</span>
+            <div class="seg-control">
+              <button type="button" class="seg-btn ${viewPeriod === 'mensual' ? 'active' : ''}" data-scen-period="mensual">Mes</button>
+              <button type="button" class="seg-btn ${viewPeriod === 'quincenal' ? 'active' : ''}" data-scen-period="quincenal">Quincena</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-amount-lg tabular" id="scen-hero-presupuesto">${escapeHtml(formatMXN(res.presupuestoTotal))}</div>
+
+        <div class="chip-row">
+          <div class="stat-chip">
+            <span class="stat-chip-label">Ingresos totales</span>
+            <span class="stat-chip-val tabular" id="scen-kpi-ingresos">${escapeHtml(formatMXN(res.ingresosTotales))}</span>
+          </div>
+          <div class="stat-chip">
+            <span class="stat-chip-label">Ahorro definido</span>
+            <span class="stat-chip-val tabular" id="scen-kpi-ahorro">${escapeHtml(formatMXN(res.ahorroTotal))}</span>
+          </div>
+          <div class="stat-chip">
+            <span class="stat-chip-label">Libre / Balance</span>
+            <span class="stat-chip-val tabular" id="scen-kpi-libre">${escapeHtml(formatMXN(res.balanceLibre))}</span>
+          </div>
+        </div>
+
+        <div class="stacked-bar" aria-hidden="true">
+          <div class="stack-seg-budget" id="seg-bar-budget"></div>
+          <div class="stack-seg-save" id="seg-bar-save"></div>
+          <div class="stack-seg-deficit" id="seg-bar-deficit"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);margin-top:6px;">
+          <span>● Presupuesto</span>
+          <span>● Ahorro</span>
+          <span>● Libre / Déficit</span>
+        </div>
+      </section>
+
+      <!-- SELECTOR Y GESTIÓN DE ESCENARIOS -->
+      <div class="scen-tabs">
+        ${scenariosState.list.map((s) => `
+          <button type="button" class="scen-pill ${s.id === scen.id ? 'active' : ''}" data-select-scen="${escapeHtml(s.id)}">
+            ${escapeHtml(s.nombre)}
+          </button>
+        `).join('')}
+      </div>
+
+      <div class="action-strip">
+        <button type="button" class="btn-pill primary" id="btn-scen-new">+ Nuevo</button>
+        <button type="button" class="btn-pill" id="btn-scen-dup">Duplicar</button>
+        <button type="button" class="btn-pill" id="btn-scen-import">Importar LifeOS</button>
+        ${scenariosState.list.length > 1
+          ? '<button type="button" class="btn-pill danger" id="btn-scen-del">Eliminar</button>'
+          : ''}
+      </div>
+
+      <!-- 5a. INGRESO POR NÓMINA -->
+      <section class="card">
+        <div class="kpi-header">
+          <p class="kpi-label">A · Ingreso por nómina</p>
+          <span class="tabular" style="font-size:13px;font-weight:700;color:var(--accent-bright);" id="scen-nomina-total"></span>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="input-scen-name">Nombre del escenario</label>
+          <input id="input-scen-name" class="input input-sm" type="text" value="${escapeHtml(scen.nombre)}" />
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="input-nomina-q">
+            <span>Nómina neta por quincena (MXN)</span>
+            <span style="color:var(--text-muted);">Desliza o escribe</span>
+          </label>
+          <input id="input-nomina-q" class="input tabular" type="number" inputmode="decimal" step="50" min="0" value="${scen.nominaQuincenal}" />
+          <input id="range-nomina-q" type="range" min="3000" max="35000" step="100" value="${Math.min(35000, Math.max(3000, toNumber(scen.nominaQuincenal)))}" />
+        </div>
+
+        <div class="field-group" style="flex-direction:row;align-items:center;justify-content:space-between;">
+          <span class="field-label" style="margin:0;">Quincenas del mes</span>
+          <div class="seg-control">
+            <button type="button" class="seg-btn ${Number(scen.quincenasMes) !== 3 ? 'active' : ''}" data-qcount="2">2 quincenas</button>
+            <button type="button" class="seg-btn ${Number(scen.quincenasMes) === 3 ? 'active' : ''}" data-qcount="3">3 quincenas</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5b. INGRESOS EXTRA -->
+      <section class="card">
+        <div class="kpi-header">
+          <p class="kpi-label">B · Ingresos extra</p>
+          <button type="button" class="btn-pill" id="btn-add-extra" style="min-height:32px;padding:4px 10px;">+ Agregar extra</button>
+        </div>
+
+        <div class="collapse-list" id="extras-list">
+          ${(scen.ingresosExtra || []).length === 0
+            ? '<div class="help-text">Sin ingresos extra en este escenario (bonos, freelance, aguinaldo, etc.).</div>'
+            : scen.ingresosExtra.map((ex) => `
+              <div class="edit-row extra-row" data-extra-id="${escapeHtml(ex.id)}">
+                <button type="button" class="switch-btn ${ex.activo !== false ? 'on' : ''}" data-toggle-extra="${escapeHtml(ex.id)}" aria-label="Activar o desactivar ingreso extra"></button>
+                <input class="input input-sm" type="text" data-extra-name="${escapeHtml(ex.id)}" value="${escapeHtml(ex.concepto)}" placeholder="Concepto" />
+                <input class="input input-sm tabular" type="number" inputmode="decimal" min="0" step="50" data-extra-amt="${escapeHtml(ex.id)}" value="${toNumber(ex.monto)}" />
+                <button type="button" class="del-btn" data-del-extra="${escapeHtml(ex.id)}" aria-label="Eliminar ingreso extra">${TRASH_SVG}</button>
+              </div>
+            `).join('')}
+        </div>
+      </section>
+
+      <!-- 5c. PRESUPUESTO EDITABLE A VOLUNTAD -->
+      <section class="card">
+        <div class="kpi-header">
+          <div>
+            <p class="kpi-label">C · Presupuesto editable</p>
+            <p class="kpi-subline">Agrega, edita o quita conceptos y montos</p>
+          </div>
+        </div>
+
+        ${PRESUPUESTO_GRUPOS.map((grp) => {
+          const items = grouped[grp] || [];
+          return `
+            <div class="group-header">
+              <span>${escapeHtml(grp)} (${items.length})</span>
+              <span class="tabular" data-group-subtotal="${escapeHtml(grp)}">$0.00</span>
+            </div>
+            <div class="collapse-list" style="margin-top:0;">
+              ${items.map((it) => `
+                <div class="edit-row" data-budget-id="${escapeHtml(it.id)}">
+                  <button type="button" class="switch-btn ${it.activo !== false ? 'on' : ''}" data-toggle-budget="${escapeHtml(it.id)}" aria-label="Activar o quitar del presupuesto"></button>
+                  <input class="input input-sm" type="text" data-budget-name="${escapeHtml(it.id)}" value="${escapeHtml(it.concepto)}" placeholder="Concepto" />
+                  <input class="input input-sm tabular" type="number" inputmode="decimal" min="0" step="10" data-budget-amt="${escapeHtml(it.id)}" value="${toNumber(it.monto)}" />
+                  <button type="button" class="del-btn" data-del-budget="${escapeHtml(it.id)}" aria-label="Eliminar concepto">${TRASH_SVG}</button>
+                </div>
+              `).join('')}
+            </div>
+          `;
+        }).join('')}
+
+        <form class="inline-add-box" id="form-add-budget">
+          <div style="font-size:12.5px;font-weight:700;color:var(--text-secondary);">+ Agregar nuevo concepto al presupuesto</div>
+          <div class="inline-add-grid">
+            <input class="input input-sm" id="new-budget-name" type="text" placeholder="Ej. Viajes, Mascota..." required />
+            <input class="input input-sm tabular" id="new-budget-amt" type="number" inputmode="decimal" min="0" step="10" placeholder="Monto $" required />
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select class="input input-sm" id="new-budget-group" style="flex:1;">
+              ${PRESUPUESTO_GRUPOS.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('')}
+            </select>
+            <button type="submit" class="btn-pill primary">Agregar</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 5d. AHORROS (DEFINIR O QUITAR) -->
+      <section class="card">
+        <div class="kpi-header">
+          <div>
+            <p class="kpi-label">D · Ahorros del escenario</p>
+            <p class="kpi-subline">${scen.ahorrosActivos !== false ? 'Ahorros activos en el cálculo' : 'Ahorros desactivados ($0.00)'}</p>
+          </div>
+          <button type="button" class="switch-btn ${scen.ahorrosActivos !== false ? 'on' : ''}" id="toggle-master-savings" aria-label="Incluir o quitar ahorros"></button>
+        </div>
+
+        <div class="collapse-list" style="${scen.ahorrosActivos === false ? 'opacity:0.45;' : ''}">
+          ${(scen.ahorros || []).map((sav) => `
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <div class="edit-row saving-row">
+                <button type="button" class="switch-btn ${sav.activo !== false ? 'on' : ''}" data-toggle-sav="${escapeHtml(sav.id)}" aria-label="Activar meta de ahorro"></button>
+                <input class="input input-sm" type="text" data-sav-name="${escapeHtml(sav.id)}" value="${escapeHtml(sav.nombre)}" placeholder="Meta" />
+                <select class="input input-sm" data-sav-mode="${escapeHtml(sav.id)}">
+                  <option value="fixed" ${sav.modo === 'fixed' ? 'selected' : ''}>MXN $</option>
+                  <option value="percent_surplus" ${sav.modo === 'percent_surplus' ? 'selected' : ''}>% Exced.</option>
+                  <option value="percent_income" ${sav.modo === 'percent_income' ? 'selected' : ''}>% Ingreso</option>
+                </select>
+                <input class="input input-sm tabular" type="number" inputmode="decimal" min="0" step="10" data-sav-val="${escapeHtml(sav.id)}" value="${toNumber(sav.valor)}" />
+                <button type="button" class="del-btn" data-del-sav="${escapeHtml(sav.id)}" aria-label="Eliminar ahorro">${TRASH_SVG}</button>
+              </div>
+              <div style="text-align:right;font-size:11.5px;color:var(--accent-bright);padding-right:6px;" class="tabular" data-saving-calc="${escapeHtml(sav.id)}"></div>
+            </div>
+          `).join('')}
+        </div>
+
+        <button type="button" class="btn-pill" id="btn-add-saving" style="margin-top:10px;width:100%;justify-content:center;">
+          + Agregar meta de ahorro
+        </button>
+      </section>
+    `;
+
+    refreshLiveMetrics();
+    bindEvents();
+  };
+
+  const bindEvents = () => {
+    const scen = getActive();
+
+    // Toggle Mes / Quincena en resumen
+    container.querySelectorAll('[data-scen-period]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.scenarioPeriod = btn.dataset.scenPeriod;
+        fullRender();
+      });
+    });
+
+    // Seleccionar escenario
+    container.querySelectorAll('[data-select-scen]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        scenariosState.activeId = btn.dataset.selectScen;
+        persist();
+        fullRender();
+      });
+    });
+
+    // Gestión de escenarios
+    container.querySelector('#btn-scen-new')?.addEventListener('click', () => {
+      const fresh = buildScenarioFromLifeOS({ reglas: liveData?.reglas || {}, presupuesto: [] }, `Escenario ${scenariosState.list.length + 1}`);
+      fresh.presupuesto = [
+        { id: `b_${Date.now()}_1`, grupo: 'Fijos', concepto: 'Renta', monto: 3000, activo: true },
+        { id: `b_${Date.now()}_2`, grupo: 'Despensa', concepto: 'Despensa', monto: 3500, activo: true }
+      ];
+      scenariosState.list.push(fresh);
+      scenariosState.activeId = fresh.id;
+      persist();
+      fullRender();
+    });
+
+    container.querySelector('#btn-scen-dup')?.addEventListener('click', () => {
+      const copy = JSON.parse(JSON.stringify(scen));
+      copy.id = `scen_${Date.now()}`;
+      copy.nombre = `${scen.nombre} (Copia)`;
+      scenariosState.list.push(copy);
+      scenariosState.activeId = copy.id;
+      persist();
+      fullRender();
+    });
+
+    container.querySelector('#btn-scen-import')?.addEventListener('click', () => {
+      const imported = buildScenarioFromLifeOS(liveData, `LifeOS ${new Date().toLocaleDateString('es-MX', { day: '2-digit', month: 'short' })}`);
+      scenariosState.list.push(imported);
+      scenariosState.activeId = imported.id;
+      persist();
+      onShowToast('Escenario importado desde tu presupuesto LifeOS');
+      fullRender();
+    });
+
+    container.querySelector('#btn-scen-del')?.addEventListener('click', () => {
+      if (scenariosState.list.length <= 1) return;
+      scenariosState.list = scenariosState.list.filter((s) => s.id !== scen.id);
+      scenariosState.activeId = scenariosState.list[0].id;
+      persist();
+      fullRender();
+    });
+
+    // Nombre escenario
+    container.querySelector('#input-scen-name')?.addEventListener('input', (e) => {
+      scen.nombre = e.target.value;
+      const pill = container.querySelector(`[data-select-scen="${scen.id}"]`);
+      if (pill) pill.textContent = scen.nombre || 'Sin nombre';
+      persist();
+    });
+
+    // Nómina numérica y slider sincronizados
+    const inpNomina = container.querySelector('#input-nomina-q');
+    const rngNomina = container.querySelector('#range-nomina-q');
+    inpNomina?.addEventListener('input', (e) => {
+      scen.nominaQuincenal = Math.max(0, toNumber(e.target.value));
+      if (rngNomina) rngNomina.value = Math.min(35000, Math.max(3000, scen.nominaQuincenal));
+      persist();
+      refreshLiveMetrics();
+    });
+    rngNomina?.addEventListener('input', (e) => {
+      scen.nominaQuincenal = Math.max(0, toNumber(e.target.value));
+      if (inpNomina) inpNomina.value = scen.nominaQuincenal;
+      persist();
+      refreshLiveMetrics();
+    });
+
+    // 2 o 3 quincenas
+    container.querySelectorAll('[data-qcount]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        scen.quincenasMes = Number(btn.dataset.qcount) === 3 ? 3 : 2;
+        persist();
+        fullRender();
+      });
+    });
+
+    // Ingresos extra
+    container.querySelector('#btn-add-extra')?.addEventListener('click', () => {
+      scen.ingresosExtra = scen.ingresosExtra || [];
+      scen.ingresosExtra.push({
+        id: `ex_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        concepto: 'Ingreso extra',
+        monto: 1000,
+        activo: true
+      });
+      persist();
+      fullRender();
+    });
+
+    container.querySelectorAll('[data-toggle-extra]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = scen.ingresosExtra.find((x) => x.id === btn.dataset.toggleExtra);
+        if (!item) return;
+        item.activo = item.activo === false;
+        btn.classList.toggle('on', item.activo !== false);
+        persist();
+        refreshLiveMetrics();
+      });
+    });
+
+    container.querySelectorAll('[data-extra-name]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const item = scen.ingresosExtra.find((x) => x.id === inp.dataset.extraName);
+        if (item) {
+          item.concepto = inp.value;
+          persist();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-extra-amt]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const item = scen.ingresosExtra.find((x) => x.id === inp.dataset.extraAmt);
+        if (item) {
+          item.monto = Math.max(0, toNumber(inp.value));
+          persist();
+          refreshLiveMetrics();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-del-extra]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        scen.ingresosExtra = scen.ingresosExtra.filter((x) => x.id !== btn.dataset.delExtra);
+        persist();
+        fullRender();
+      });
+    });
+
+    // Presupuesto editable
+    container.querySelectorAll('[data-toggle-budget]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = scen.presupuesto.find((x) => x.id === btn.dataset.toggleBudget);
+        if (!item) return;
+        item.activo = item.activo === false;
+        btn.classList.toggle('on', item.activo !== false);
+        persist();
+        refreshLiveMetrics();
+      });
+    });
+
+    container.querySelectorAll('[data-budget-name]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const item = scen.presupuesto.find((x) => x.id === inp.dataset.budgetName);
+        if (item) {
+          item.concepto = inp.value;
+          persist();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-budget-amt]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const item = scen.presupuesto.find((x) => x.id === inp.dataset.budgetAmt);
+        if (item) {
+          item.monto = Math.max(0, toNumber(inp.value));
+          persist();
+          refreshLiveMetrics();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-del-budget]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        scen.presupuesto = scen.presupuesto.filter((x) => x.id !== btn.dataset.delBudget);
+        persist();
+        fullRender();
+      });
+    });
+
+    container.querySelector('#form-add-budget')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nameEl = container.querySelector('#new-budget-name');
+      const amtEl = container.querySelector('#new-budget-amt');
+      const grpEl = container.querySelector('#new-budget-group');
+      const concepto = String(nameEl.value || '').trim();
+      const monto = Math.max(0, toNumber(amtEl.value));
+      const grupo = grpEl.value || 'Otros';
+      if (!concepto) return;
+      scen.presupuesto.push({
+        id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        grupo,
+        concepto,
+        monto,
+        activo: true
+      });
+      persist();
+      fullRender();
+    });
+
+    // Ahorros
+    container.querySelector('#toggle-master-savings')?.addEventListener('click', () => {
+      scen.ahorrosActivos = scen.ahorrosActivos === false;
+      persist();
+      fullRender();
+    });
+
+    container.querySelector('#btn-add-saving')?.addEventListener('click', () => {
+      scen.ahorros = scen.ahorros || [];
+      scen.ahorros.push({
+        id: `sav_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        nombre: 'Meta de ahorro',
+        modo: 'fixed',
+        valor: 1000,
+        activo: true
+      });
+      scen.ahorrosActivos = true;
+      persist();
+      fullRender();
+    });
+
+    container.querySelectorAll('[data-toggle-sav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = scen.ahorros.find((x) => x.id === btn.dataset.toggleSav);
+        if (!item) return;
+        item.activo = item.activo === false;
+        btn.classList.toggle('on', item.activo !== false);
+        persist();
+        refreshLiveMetrics();
+      });
+    });
+
+    container.querySelectorAll('[data-sav-name]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const item = scen.ahorros.find((x) => x.id === inp.dataset.savName);
+        if (item) {
+          item.nombre = inp.value;
+          persist();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-sav-mode]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const item = scen.ahorros.find((x) => x.id === sel.dataset.savMode);
+        if (item) {
+          item.modo = sel.value;
+          persist();
+          refreshLiveMetrics();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-sav-val]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const item = scen.ahorros.find((x) => x.id === inp.dataset.savVal);
+        if (item) {
+          item.valor = Math.max(0, toNumber(inp.value));
+          persist();
+          refreshLiveMetrics();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-del-sav]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        scen.ahorros = scen.ahorros.filter((x) => x.id !== btn.dataset.delSav);
+        persist();
+        fullRender();
+      });
+    });
+  };
+
+  fullRender();
+}
