@@ -4,12 +4,13 @@
  * Las fechas se generan relativas a la quincena activa actual para que
  * la demo siempre luzca consistente al abrir la PWA.
  */
-import { addDaysISO, getActiveQuincena, getMexicoTodayISO, getQuincenaRange } from './finance-engine.js';
+import { addDaysISO, getActiveQuincena, getMexicoTodayISO, getQuincenaRange, shiftQuincena } from './finance-engine.js';
 
 export function createDemoPayload(todayISO = getMexicoTodayISO()) {
   const active = getActiveQuincena(todayISO);
   const r1 = getQuincenaRange(active.year, active.month, 1);
   const r2 = getQuincenaRange(active.year, active.month, 2);
+  const prevMonthQ2 = shiftQuincena(r1, -1);
 
   const d = (base, offset) => {
     const target = addDaysISO(base, offset);
@@ -31,6 +32,19 @@ export function createDemoPayload(todayISO = getMexicoTodayISO()) {
       categoria: 'Salario',
       notas: 'Registro histórico',
       metodo: 'Debito'
+    },
+    {
+      rowIndex: 99,
+      fechaISO: addDaysISO(prevMonthQ2.start, 2),
+      fechaBudgetISO: addDaysISO(prevMonthQ2.start, 2),
+      fechaTime: `${addDaysISO(prevMonthQ2.start, 2)}T10:00:00`,
+      concepto: 'Fitness App',
+      monto: 200,
+      tipo: 'Gasto',
+      cuenta: 'KLAR',
+      categoria: 'Suscripcion',
+      notas: 'Renovación mensual',
+      metodo: 'Credito'
     },
     {
       rowIndex: 101,
@@ -99,15 +113,28 @@ export function createDemoPayload(todayISO = getMexicoTodayISO()) {
     },
     {
       rowIndex: 106,
-      fechaISO: d(baseStart, 3),
-      fechaBudgetISO: d(baseStart, 3),
-      fechaTime: `${d(baseStart, 3)}T09:30:00`,
-      concepto: 'Suscripciones digitales',
-      monto: 389,
+      fechaISO: d(r1.start, 3),
+      fechaBudgetISO: d(r1.start, 3),
+      fechaTime: `${d(r1.start, 3)}T09:30:00`,
+      concepto: 'Nube',
+      monto: 50,
       tipo: 'Gasto',
       cuenta: 'NU',
       categoria: 'Suscripcion',
-      notas: 'Nube + streaming',
+      notas: 'Almacenamiento',
+      metodo: 'Credito'
+    },
+    {
+      rowIndex: 1061,
+      fechaISO: d(r1.start, 4),
+      fechaBudgetISO: d(r1.start, 4),
+      fechaTime: `${d(r1.start, 4)}T09:35:00`,
+      concepto: 'Música',
+      monto: 150,
+      tipo: 'Gasto',
+      cuenta: 'NU',
+      categoria: 'Suscripcion',
+      notas: 'Streaming',
       metodo: 'Credito'
     },
     {
@@ -236,7 +263,13 @@ export function createDemoPayload(todayISO = getMexicoTodayISO()) {
       { grupo: 'Fijos', concepto: 'Gasolina', categoriaTx: 'Gasolina', tope: 1800 },
       { grupo: 'Fijos', concepto: 'Gym', categoriaTx: 'Gym', tope: 550 },
       { grupo: 'Fijos', concepto: 'Telefonía', categoriaTx: 'Telefonia', tope: 220 },
-      { grupo: 'Fijos', concepto: 'Suscripciones', categoriaTx: 'Suscripcion', tope: 950 },
+      {
+        grupo: 'Fijos',
+        concepto: 'Suscripciones',
+        categoriaTx: 'Suscripcion',
+        tope: 950,
+        notas: 'Nube 50 + IA Pro 400 + Música 150 + Club+ 150 + Fitness App 200'
+      },
       { grupo: 'Despensa', concepto: 'Despensa', categoriaTx: 'Despensa', tope: 3600 },
       { grupo: 'Extra préstamo', concepto: 'Extra al préstamo', categoriaTx: 'Extra préstamo', tope: 600 },
       { grupo: 'Discrecional', concepto: 'Social', categoriaTx: 'Social', tope: 900 },

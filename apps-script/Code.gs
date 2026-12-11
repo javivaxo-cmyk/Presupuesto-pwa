@@ -169,6 +169,18 @@ function readPresupuesto_(ss) {
   var calc = ss.getSheetByName('Calc_Presupuesto');
   var pres = ss.getSheetByName('Presupuesto');
   var out = [];
+  var notesByConcept = {};
+
+  if (pres) {
+    var noteRows = pres.getRange(14, 3, 18, 8).getValues();
+    for (var n = 0; n < noteRows.length; n++) {
+      var nConcept = String(noteRows[n][0] || '').trim();
+      var nText = String(noteRows[n][7] || '').trim();
+      if (nConcept && nText) {
+        notesByConcept[nConcept.toLowerCase()] = nText;
+      }
+    }
+  }
 
   if (calc) {
     var rows = calc.getRange(4, 1, 25, 4).getValues();
@@ -193,11 +205,12 @@ function readPresupuesto_(ss) {
         concepto: concepto,
         categoriaTx: categoriaTx || concepto,
         tope: tope,
-        gastoReal: toNum_(rows[i][3])
+        gastoReal: toNum_(rows[i][3]),
+        notas: notesByConcept[concepto.toLowerCase()] || ''
       });
     }
   } else if (pres) {
-    var pRows = pres.getRange(14, 2, 18, 4).getValues();
+    var pRows = pres.getRange(14, 2, 18, 9).getValues();
     for (var j = 0; j < pRows.length; j++) {
       var grp = String(pRows[j][0] || '').trim();
       var conc = String(pRows[j][1] || '').trim();
@@ -207,7 +220,8 @@ function readPresupuesto_(ss) {
         concepto: conc,
         categoriaTx: conc,
         tope: toNum_(pRows[j][2]),
-        gastoReal: toNum_(pRows[j][3])
+        gastoReal: toNum_(pRows[j][3]),
+        notas: String(pRows[j][8] || '').trim()
       });
     }
   }

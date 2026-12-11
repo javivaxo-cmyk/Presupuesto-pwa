@@ -494,13 +494,13 @@ export function computeQuincenaSummary(data, qObj, todayISO = getMexicoTodayISO(
 }
 
 function sumCategoryInRange(txs, start, end, categoryName) {
-  const target = categoryName.toLowerCase();
+  const target = normalizeText(categoryName);
   let sum = 0;
   for (const tx of txs) {
     if (isRegulatorTx(tx)) continue;
     if (tx.tipo !== 'Gasto') continue;
     if (tx.fechaBudgetISO < start || tx.fechaBudgetISO >= end) continue;
-    if ((tx.categoria || '').trim().toLowerCase() === target) {
+    if (normalizeText(tx.categoria) === target) {
       sum += tx.monto;
     }
   }
@@ -508,11 +508,100 @@ function sumCategoryInRange(txs, start, end, categoryName) {
 }
 
 /**
+ * Normaliza texto a minúsculas sin acentos ni espacios extra.
+ */
+export function normalizeText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function makeSubId(nombre) {
+  return normalizeText(nombre)
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+/**
+ * Parsea la nota de Suscripciones en Presupuesto, ej:
+ * "Nube 50 + IA Pro 400 + Club+ 150 + Fitness App 200"
+ * Separa por " + " (con espacios) para no romper nombres con "+" como "Meli+ 400".
+ */
+export function parseSubscriptionsFromNote(noteText) {
+  if (!noteText || typeof noteText !== 'string') return [];
+  const parts = noteText.split(/\s+\+\s+/);
+  const subs = [];
+  for (const raw of parts) {
+    const seg = raw.trim();
+    const m = seg.match(/^(.+?)\s+\$?(\d+(?:[.,]\d+)?)$/);
+    if (!m) continue;
+    const nombre = m[1].trim();
+    const monto = toNumber(m[2].replace(',', ''));
+    const id = makeSubId(nombre);
+    if (!id || monto <= 0) continue;
+    subs.push({ id, nombre, monto: round2(monto) });
+  }
+  return subs;
+}
+
+function matchesSubscriptionTx(tx, sub) {
+  if (isRegulatorTx(tx) || tx.tipo !== 'Gasto') return false;
+  if (normalizeText(tx.categoria) !== 'suscripcion') return false;
+  const txName = normalizeText(tx.concepto);
+  if (!txName) return false;
+  const subFull = normalizeText(sub.nombre);
+  const subBase = subFull.replace(/\++$/, '').trim();
+  if (txName === subFull || txName === subBase) return true;
+  if (subBase.length >= 3 && txName.includes(subBase)) return true;
+  return false;
+}
+
+/**
+ * Resuelve la quincena asignada ('Q1' o 'Q2') a cada suscripción individual:
+ * 1. Override del usuario en customSubSchedule[sub.id]
+ * 2. Última transacción histórica en categoría Suscripcion
+ * 3. Default 'Q1' si aún no tiene movimientos registrados
+ */
+export function resolveSubscriptionsSchedule(data, customSubSchedule = {}) {
+  const presList = Array.isArray(data?.presupuesto) ? data.presupuesto : [];
+  const subRow = presList.find(
+    (p) => normalizeText(p?.categoriaTx) === 'suscripcion' || normalizeText(p?.concepto).startsWith('suscrip')
+  );
+  const parsed = parseSubscriptionsFromNote(subRow?.notas || '');
+  if (parsed.length === 0) return { subscriptions: [] };
+
+  const txs = normalizeTransactions(data?.transacciones)
+    .filter((tx) => !isRegulatorTx(tx) && tx.tipo === 'Gasto' && normalizeText(tx.categoria) === 'suscripcion')
+    .sort((a, b) => {
+      if (a.fechaTime !== b.fechaTime) return b.fechaTime.localeCompare(a.fechaTime);
+      return b.rowIndex - a.rowIndex;
+    });
+
+  const subscriptions = parsed.map((sub) => {
+    const override = customSubSchedule?.[sub.id];
+    if (override === 'Q1' || override === 'Q2') {
+      return { ...sub, quincena: override };
+    }
+    const lastTx = txs.find((tx) => matchesSubscriptionTx(tx, sub));
+    if (lastTx) {
+      const q = getActiveQuincena(lastTx.fechaBudgetISO).q;
+      return { ...sub, quincena: q === 2 ? 'Q2' : 'Q1' };
+    }
+    return { ...sub, quincena: 'Q1' };
+  });
+
+  return { subscriptions };
+}
+
+/**
  * Calcula los gastos fijos pendientes para el mes presupuestal y para la quincena seleccionada.
  * Respeta Finanzas!B19 para el pendiente mensual exacto, y aplica schedule (Q1/Q2/BOTH) para Q1.
+ * Suscripciones se calcula de forma individual por quincena si existen partidas en la nota.
  * En Q2 todo pendiente mensual restante recae en Q2 para no perder ningún compromiso del mes.
  */
-export function computeFixedExpenses(data, qObj, customSchedule = {}) {
+export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubSchedule = {}) {
   const reglas = data.reglas || {};
   const schedule = { ...DEFAULT_FIXED_SCHEDULE, ...customSchedule };
   const txs = normalizeTransactions(data.transacciones);
@@ -626,15 +715,64 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}) {
     pagadoQ2: sumCategoryInRange(txs, r2.start, r2.end, 'Gasolina')
   });
 
-  addMonthlyFixed({
-    id: 'suscripcion',
-    nombre: 'Suscripciones',
-    categoria: 'Suscripcion',
-    reglaVal: reglas.suscripcion,
-    pagadoMes: suscripcionMes,
-    pagadoQ1: suscripcionQ1,
-    pagadoQ2: sumCategoryInRange(txs, r2.start, r2.end, 'Suscripcion')
-  });
+  const { subscriptions } = resolveSubscriptionsSchedule(data, customSubSchedule);
+  if (subscriptions.length > 0) {
+    const subItems = subscriptions.map((sub) => {
+      const sumSubInRange = (start, end) => round2(
+        txs
+          .filter((tx) => tx.fechaBudgetISO >= start && tx.fechaBudgetISO < end && matchesSubscriptionTx(tx, sub))
+          .reduce((acc, tx) => acc + tx.monto, 0)
+      );
+      const pagadoQ1 = sumSubInRange(r1.start, r1.end);
+      const pagadoQ2 = sumSubInRange(r2.start, r2.end);
+      const pagadoMes = sumSubInRange(monthStart, monthEnd);
+      const pagadoEnMes = pagadoMes > 0;
+      const pendienteMes = pagadoEnMes ? 0 : sub.monto;
+      const pendienteQuincena = qObj.q === 1
+        ? (sub.quincena === 'Q1' && !pagadoEnMes ? sub.monto : 0)
+        : pendienteMes;
+
+      return {
+        id: sub.id,
+        nombre: sub.nombre,
+        monto: sub.monto,
+        quincena: sub.quincena,
+        pagadoMes,
+        pagadoQuincena: qObj.q === 1 ? pagadoQ1 : pagadoQ2,
+        pendienteMes,
+        pendienteQuincena: round2(pendienteQuincena),
+        pagado: (qObj.q === 1 ? (sub.quincena === 'Q1' ? pagadoEnMes : true) : pagadoEnMes)
+      };
+    });
+
+    const subPendQ = round2(subItems.reduce((acc, s) => acc + s.pendienteQuincena, 0));
+    const subPendMes = round2(subItems.reduce((acc, s) => acc + s.pendienteMes, 0));
+    const subPresMes = toNumber(reglas.suscripcion) || round2(subItems.reduce((acc, s) => acc + s.monto, 0));
+
+    items.push({
+      id: 'suscripcion',
+      nombre: 'Suscripciones',
+      categoria: 'Suscripcion',
+      cadencia: 'PER_ITEM',
+      presupuestoMes: subPresMes,
+      pagadoMes: suscripcionMes,
+      pagadoQuincena: qObj.q === 1 ? suscripcionQ1 : sumCategoryInRange(txs, r2.start, r2.end, 'Suscripcion'),
+      pendienteMes: subPendMes,
+      pendienteQuincena: subPendQ,
+      pagado: subPendQ <= 0.01,
+      subItems
+    });
+  } else {
+    addMonthlyFixed({
+      id: 'suscripcion',
+      nombre: 'Suscripciones',
+      categoria: 'Suscripcion',
+      reglaVal: reglas.suscripcion,
+      pagadoMes: suscripcionMes,
+      pagadoQ1: suscripcionQ1,
+      pagadoQ2: sumCategoryInRange(txs, r2.start, r2.end, 'Suscripcion')
+    });
+  }
 
   addMonthlyFixed({
     id: 'gym',
@@ -745,7 +883,12 @@ export function computeDashboardState(data, selectedQuincena, options = {}) {
 
   const tdc = computeTdcSummary(data, qObj);
   const quincena = computeQuincenaSummary(data, qObj, todayISO);
-  const fijos = computeFixedExpenses(data, qObj, options.fixedSchedule || {});
+  const fijos = computeFixedExpenses(
+    data,
+    qObj,
+    options.fixedSchedule || {},
+    options.subscriptionSchedule || {}
+  );
   const presupuesto = computeMonthlyBudgetProgress(data, qObj);
 
   return {

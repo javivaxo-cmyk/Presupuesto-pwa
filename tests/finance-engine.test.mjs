@@ -9,6 +9,8 @@ import {
   evaluateScenario,
   getActiveQuincena,
   getQuincenaRange,
+  parseSubscriptionsFromNote,
+  resolveSubscriptionsSchedule,
   shiftQuincena,
   workdayPrev
 } from '../js/finance-engine.js';
@@ -239,4 +241,78 @@ test('computeDashboardState integra el pipeline completo sin errores', () => {
   assert.equal(state.tdc.saldoTotal, 5800);
   assert.equal(state.quincena.gastoTotal, 6459.27);
   assert.equal(state.fijos.pendienteQuincena, 1058.5);
+});
+
+test('parseSubscriptionsFromNote separa correctamente incluyendo nombres con signo "+"', () => {
+  const subs = parseSubscriptionsFromNote('Nube 50 + IA Pro 399 + Música 139 + App Fit 229 + Club+ 400');
+  assert.equal(subs.length, 5);
+  assert.deepEqual(subs.map((s) => ({ id: s.id, nombre: s.nombre, monto: s.monto })), [
+    { id: 'nube', nombre: 'Nube', monto: 50 },
+    { id: 'ia_pro', nombre: 'IA Pro', monto: 399 },
+    { id: 'musica', nombre: 'Música', monto: 139 },
+    { id: 'app_fit', nombre: 'App Fit', monto: 229 },
+    { id: 'club', nombre: 'Club+', monto: 400 }
+  ]);
+  assert.deepEqual(parseSubscriptionsFromNote('Texto sin formato'), []);
+});
+
+test('computeFixedExpenses divide suscripciones por quincena individual e ignora otras categorías', () => {
+  const data = {
+    reglas: {
+      topeMensual: 18500,
+      rentaQ1: 3000,
+      prestamoQuincena: 1900,
+      gasolina: 2400,
+      gym: 600,
+      telefonia: 200,
+      suscripcion: 1217,
+      extraPrestamo: 700
+    },
+    presupuesto: [
+      {
+        grupo: 'Fijos',
+        concepto: 'Suscripciones',
+        categoriaTx: 'Suscripcion',
+        tope: 1217,
+        notas: 'Nube 50 + IA Pro 399 + Música 139 + App Fit 229 + Club+ 400'
+      }
+    ],
+    transacciones: [
+      // App Fit cayó en Q2 de noviembre -> debe inferirse como Q2
+      { rowIndex: 10, fechaISO: '2026-11-22', fechaBudgetISO: '2026-11-22', concepto: 'App Fit', monto: 229, tipo: 'Gasto', cuenta: 'KLAR', categoria: 'Suscripcion' },
+      // Transacción en otra categoría con palabra similar NO debe contar ni marcar pagado Club+
+      { rowIndex: 11, fechaISO: '2026-12-01', fechaBudgetISO: '2026-12-01', concepto: 'Salida Club', monto: 350, tipo: 'Gasto', cuenta: 'NU', categoria: 'Social' },
+      // En dic Q1 ya se pagaron Nube, IA Pro (400 vs 399) y Música
+      { rowIndex: 12, fechaISO: '2026-12-03', fechaBudgetISO: '2026-12-03', concepto: 'Nube', monto: 50, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' },
+      { rowIndex: 13, fechaISO: '2026-12-03', fechaBudgetISO: '2026-12-03', concepto: 'IA Pro', monto: 400, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' },
+      { rowIndex: 14, fechaISO: '2026-12-05', fechaBudgetISO: '2026-12-05', concepto: 'Música', monto: 139, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' }
+    ]
+  };
+
+  const resolved = resolveSubscriptionsSchedule(data);
+  const byId = Object.fromEntries(resolved.subscriptions.map((s) => [s.id, s]));
+  assert.equal(byId.nube.quincena, 'Q1');
+  assert.equal(byId.ia_pro.quincena, 'Q1');
+  assert.equal(byId.musica.quincena, 'Q1');
+  assert.equal(byId.app_fit.quincena, 'Q2');
+  assert.equal(byId.club.quincena, 'Q1'); // Sin historial -> default Q1
+
+  const fijosQ1 = computeFixedExpenses(data, getQuincenaRange(2026, 12, 1));
+  const subItemQ1 = fijosQ1.items.find((i) => i.id === 'suscripcion');
+  // En Q1 solo falta Club+ ($400). App Fit ($229) corresponde a Q2.
+  assert.equal(subItemQ1.pendienteQuincena, 400);
+  // En el mes faltan Club+ ($400) + App Fit ($229) = $629
+  assert.equal(subItemQ1.pendienteMes, 629);
+  assert.equal(subItemQ1.subItems.length, 5);
+
+  // En Q2 todo lo pendiente restante del mes ($629) es exigible
+  const fijosQ2 = computeFixedExpenses(data, getQuincenaRange(2026, 12, 2));
+  const subItemQ2 = fijosQ2.items.find((i) => i.id === 'suscripcion');
+  assert.equal(subItemQ2.pendienteQuincena, 629);
+
+  // Override manual: mover Club+ a Q2 deja pendiente de suscripciones en Q1 = $0
+  const fijosOverride = computeFixedExpenses(data, getQuincenaRange(2026, 12, 1), {}, { club: 'Q2' });
+  const subOverride = fijosOverride.items.find((i) => i.id === 'suscripcion');
+  assert.equal(subOverride.pendienteQuincena, 0);
+  assert.equal(subOverride.pendienteMes, 629);
 });

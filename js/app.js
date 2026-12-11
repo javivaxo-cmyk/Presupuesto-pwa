@@ -4,9 +4,11 @@
 import {
   DEFAULT_FIXED_SCHEDULE,
   computeDashboardState,
+  formatMXN,
   formatQuincenaLabel,
   getActiveQuincena,
   getMexicoTodayISO,
+  resolveSubscriptionsSchedule,
   shiftQuincena
 } from './finance-engine.js';
 import { createDemoPayload } from './demo-data.js';
@@ -114,7 +116,8 @@ function renderActiveView(opts = {}) {
 
   const computed = computeDashboardState(appState.data, appState.selectedQuincena, {
     todayISO: getMexicoTodayISO(),
-    fixedSchedule: appState.prefs.fixedSchedule
+    fixedSchedule: appState.prefs.fixedSchedule,
+    subscriptionSchedule: appState.prefs.subscriptionSchedule
   });
 
   if (appState.tab === 'inicio') {
@@ -204,10 +207,12 @@ function renderSettingsBody() {
   const cfg = appState.config;
   const prefs = appState.prefs;
 
+  const { subscriptions } = resolveSubscriptionsSchedule(appState.data, prefs.subscriptionSchedule);
+
   const fixedLabels = [
     ['renta', 'Renta'],
     ['gasolina', 'Gasolina'],
-    ['suscripcion', 'Suscripciones'],
+    ...(subscriptions.length === 0 ? [['suscripcion', 'Suscripciones']] : []),
     ['gym', 'Gym'],
     ['telefonia', 'Telefonía'],
     ['extraPrestamo', 'Extra al préstamo']
@@ -269,6 +274,24 @@ function renderSettingsBody() {
         `;
       }).join('')}
     </section>
+
+    ${subscriptions.length > 0 ? `
+      <section class="settings-section">
+        <h3>Suscripciones por quincena</h3>
+        <p class="help-text">
+          Cada suscripción se deduce automáticamente según su historial o puedes reasignarla manualmente.
+        </p>
+        ${subscriptions.map((sub) => `
+          <div class="sched-row">
+            <span>${escapeHtml(sub.nombre)} <small style="color:var(--text-muted);">(${escapeHtml(formatMXN(sub.monto, { decimals: 0 }))})</small></span>
+            <select class="input input-sm" style="width:145px;" data-sub-sched-id="${escapeHtml(sub.id)}">
+              <option value="Q1" ${sub.quincena === 'Q1' ? 'selected' : ''}>1ra quincena (Q1)</option>
+              <option value="Q2" ${sub.quincena === 'Q2' ? 'selected' : ''}>2da quincena (Q2)</option>
+            </select>
+          </div>
+        `).join('')}
+      </section>
+    ` : ''}
   `;
 
   dom.settingsBody.querySelector('#btn-cfg-save')?.addEventListener('click', async () => {
@@ -321,6 +344,15 @@ function renderSettingsBody() {
   dom.settingsBody.querySelectorAll('[data-sched-id]').forEach((sel) => {
     sel.addEventListener('change', () => {
       appState.prefs.fixedSchedule[sel.dataset.schedId] = sel.value;
+      savePrefs(appState.prefs);
+      renderActiveView();
+    });
+  });
+
+  dom.settingsBody.querySelectorAll('[data-sub-sched-id]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      appState.prefs.subscriptionSchedule = appState.prefs.subscriptionSchedule || {};
+      appState.prefs.subscriptionSchedule[sel.dataset.subSchedId] = sel.value;
       savePrefs(appState.prefs);
       renderActiveView();
     });

@@ -162,6 +162,36 @@ export function renderDashboardView(container, state, uiState, handlers) {
           const pend = fixedScope === 'mes' ? item.pendienteMes : item.pendienteQuincena;
           const pag = fixedScope === 'mes' ? item.pagadoMes : item.pagadoQuincena;
           const isOk = pend <= 0.01;
+          const subHtml = Array.isArray(item.subItems) && item.subItems.length > 0
+            ? `
+              <div style="margin-left:14px;padding-left:10px;border-left:2px solid var(--border);display:flex;flex-direction:column;gap:5px;">
+                ${item.subItems.map((sub) => {
+                  const subPend = fixedScope === 'mes' ? sub.pendienteMes : sub.pendienteQuincena;
+                  const scheduledOtherQ = fixedScope === 'quincena' && state.selectedQuincena.q === 1 && sub.quincena === 'Q2' && sub.pendienteMes > 0.01;
+                  const subOk = subPend <= 0.01 && !scheduledOtherQ;
+                  let rightTxt = formatMXN(subPend);
+                  let rightColor = 'var(--warn)';
+                  if (scheduledOtherQ) {
+                    rightTxt = `Prog. Q2 (${formatMXN(sub.monto, { decimals: 0 })})`;
+                    rightColor = 'var(--text-muted)';
+                  } else if (subOk) {
+                    rightTxt = 'Cubierto';
+                    rightColor = 'var(--accent-bright)';
+                  }
+                  return `
+                    <div class="mini-row" style="padding:6px 9px;font-size:12.5px;">
+                      <div class="mini-row-left">
+                        <span class="status-dot ${subOk ? 'ok' : (scheduledOtherQ ? 'danger' : 'pending')}" style="${scheduledOtherQ ? 'background:var(--info);' : ''}"></span>
+                        <span>${escapeHtml(sub.nombre)} <span style="font-size:10.5px;color:var(--text-muted);">(${escapeHtml(sub.quincena)})</span></span>
+                      </div>
+                      <span class="tabular" style="font-weight:700;color:${rightColor};">${escapeHtml(rightTxt)}</span>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            `
+            : '';
+
           return `
             <div class="mini-row">
               <div class="mini-row-left">
@@ -175,6 +205,7 @@ export function renderDashboardView(container, state, uiState, handlers) {
                 ${isOk ? 'Cubierto' : escapeHtml(formatMXN(pend))}
               </span>
             </div>
+            ${subHtml}
           `;
         }).join('')}
       </div>

@@ -70,12 +70,16 @@ export function loadPrefs() {
       fixedSchedule: {
         ...DEFAULT_FIXED_SCHEDULE,
         ...(parsed.fixedSchedule || {})
-      }
+      },
+      subscriptionSchedule: parsed.subscriptionSchedule && typeof parsed.subscriptionSchedule === 'object'
+        ? parsed.subscriptionSchedule
+        : {}
     };
   } catch {
     return {
       theme: 'dark',
-      fixedSchedule: { ...DEFAULT_FIXED_SCHEDULE }
+      fixedSchedule: { ...DEFAULT_FIXED_SCHEDULE },
+      subscriptionSchedule: {}
     };
   }
 }
