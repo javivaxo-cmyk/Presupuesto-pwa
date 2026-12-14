@@ -766,18 +766,21 @@ export function normalizeScenario(scenario, fallbackData = null, prefs = {}) {
     let subItems;
 
     if (isSubscriptionBudgetItem({ concepto, categoriaTx })) {
-      if (Array.isArray(item?.subItems)) {
+      if (Array.isArray(item?.subItems) && item.subItems.length > 0) {
         subItems = item.subItems.map((s, sIdx) => normalizeScenarioSubItem(s, sIdx));
+      } else if (item?.subItemsCleared === true) {
+        subItems = [];
       } else {
         const resolvedSubs = fallbackData
-          ? resolveSubscriptionsSchedule(fallbackData, subSchedule).subscriptions
+          ? getPreloadableSubscriptions(fallbackData, subSchedule)
           : parseSubscriptionsFromNote(notas).map((s) => ({
               ...s,
               quincena: subSchedule?.[s.id] === 'Q2' ? 'Q2' : 'Q1'
             }));
-        const parsedSum = round2(resolvedSubs.reduce((acc, s) => acc + toNumber(s.monto), 0));
-        if (resolvedSubs.length > 0 && (monto === 0 || Math.abs(parsedSum - monto) <= 1)) {
+        if (resolvedSubs.length > 0) {
           subItems = resolvedSubs.map((s, sIdx) => normalizeScenarioSubItem({ ...s, activo: true }, sIdx));
+        } else if (Array.isArray(item?.subItems)) {
+          subItems = [];
         }
       }
       if (Array.isArray(subItems) && subItems.length > 0) {
@@ -797,6 +800,9 @@ export function normalizeScenario(scenario, fallbackData = null, prefs = {}) {
     };
     if (Array.isArray(subItems)) {
       out.subItems = subItems;
+      if (item?.subItemsCleared === true && subItems.length === 0) {
+        out.subItemsCleared = true;
+      }
     }
     return out;
   });
@@ -849,6 +855,57 @@ function matchesSubscriptionTx(tx, sub) {
 }
 
 /**
+ * Obtiene las suscripciones precargables desde LifeOS (notas de Presupuesto o, en su defecto,
+ * transacciones históricas de la categoría Suscripcion), resolviendo su quincena Q1/Q2.
+ */
+export function getPreloadableSubscriptions(data, customSubSchedule = {}) {
+  const presList = Array.isArray(data?.presupuesto) ? data.presupuesto : [];
+  const subRow = presList.find((p) => isSubscriptionBudgetItem(p));
+  const txs = normalizeTransactions(data?.transacciones)
+    .filter((tx) => !isRegulatorTx(tx) && tx.tipo === 'Gasto' && normalizeText(tx.categoria) === 'suscripcion')
+    .sort((a, b) => {
+      if (a.fechaTime !== b.fechaTime) return b.fechaTime.localeCompare(a.fechaTime);
+      return b.rowIndex - a.rowIndex;
+    });
+
+  const parsed = parseSubscriptionsFromNote(subRow?.notas || '');
+  if (parsed.length > 0) {
+    return parsed.map((sub) => {
+      const override = customSubSchedule?.[sub.id];
+      if (override === 'Q1' || override === 'Q2') {
+        return { ...sub, quincena: override };
+      }
+      const lastTx = txs.find((tx) => matchesSubscriptionTx(tx, sub));
+      if (lastTx) {
+        const q = getActiveQuincena(lastTx.fechaBudgetISO).q;
+        return { ...sub, quincena: q === 2 ? 'Q2' : 'Q1' };
+      }
+      return { ...sub, quincena: 'Q1' };
+    });
+  }
+
+  const seen = new Map();
+  for (const tx of txs) {
+    const nombre = String(tx.concepto || '').trim();
+    const norm = normalizeText(nombre);
+    if (!norm || norm === 'suscripcion' || norm === 'suscripciones') continue;
+    const id = makeSubId(nombre);
+    if (!id || seen.has(id)) continue;
+    const override = customSubSchedule?.[id];
+    const q = override === 'Q1' || override === 'Q2'
+      ? override
+      : (getActiveQuincena(tx.fechaBudgetISO).q === 2 ? 'Q2' : 'Q1');
+    seen.set(id, {
+      id,
+      nombre,
+      monto: round2(Math.max(0, toNumber(tx.monto))),
+      quincena: q
+    });
+  }
+  return Array.from(seen.values()).filter((s) => s.monto > 0);
+}
+
+/**
  * Resuelve la quincena asignada ('Q1' o 'Q2') a cada suscripción individual:
  * 1. Override del usuario en customSubSchedule[sub.id]
  * 2. Última transacción histórica en categoría Suscripcion
@@ -858,7 +915,7 @@ export function resolveSubscriptionsSchedule(data, customSubSchedule = {}) {
   const presList = Array.isArray(data?.presupuesto) ? data.presupuesto : [];
   const subRow = presList.find((p) => isSubscriptionBudgetItem(p));
 
-  if (Array.isArray(subRow?.subItems)) {
+  if (Array.isArray(subRow?.subItems) && (subRow.subItems.length > 0 || subRow.subItemsCleared)) {
     const subscriptions = subRow.subItems
       .filter((s) => s && s.activo !== false)
       .map((s, idx) => {
@@ -1762,7 +1819,7 @@ export function buildScenarioFromLifeOS(data, name = 'Mi Presupuesto Actual', pr
     ? data.presupuesto
     : [];
 
-  const { subscriptions: resolvedSubs } = resolveSubscriptionsSchedule(data, prefs?.subscriptionSchedule || {});
+  const resolvedSubs = getPreloadableSubscriptions(data, prefs?.subscriptionSchedule || {});
   const presupuesto = basePresupuesto.map((item, idx) => {
     const isSub = isSubscriptionBudgetItem(item);
     const subItems = isSub && resolvedSubs.length > 0

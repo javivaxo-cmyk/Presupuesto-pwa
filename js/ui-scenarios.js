@@ -12,9 +12,11 @@ import {
   computeBudgetItemTotals,
   evaluateScenario,
   formatMXN,
+  getPreloadableSubscriptions,
   isSubscriptionBudgetItem,
   makeSubId,
   normalizeQuincenaMode,
+  normalizeScenarioSubItem,
   normalizeText,
   resolveConceptQuincena,
   round2,
@@ -52,9 +54,8 @@ export function renderScenariosView(container, ctx) {
     const scen = getActive();
 
     for (const it of scen.presupuesto || []) {
-      if (isSubscriptionBudgetItem(it)) {
-        const subsList = Array.isArray(it.subItems) ? it.subItems : [];
-        if (!Array.isArray(it.subItems)) it.subItems = subsList;
+      if (isSubscriptionBudgetItem(it) && Array.isArray(it.subItems) && (it.subItems.length > 0 || it.subItemsCleared)) {
+        const subsList = it.subItems;
         const totals = computeBudgetItemTotals({ ...it, activo: true });
         it.monto = totals.total;
         const activeCount = subsList.filter((s) => s && s.activo !== false).length;
@@ -168,6 +169,22 @@ export function renderScenariosView(container, ctx) {
 
   const fullRender = () => {
     const scen = getActive();
+    const preloadableSubs = getPreloadableSubscriptions(liveData, prefs?.subscriptionSchedule || {});
+    let didPreload = false;
+    for (const it of scen.presupuesto || []) {
+      if (
+        isSubscriptionBudgetItem(it) &&
+        !it.subItemsCleared &&
+        (!Array.isArray(it.subItems) || it.subItems.length === 0) &&
+        preloadableSubs.length > 0
+      ) {
+        it.subItems = preloadableSubs.map((s, idx) => normalizeScenarioSubItem({ ...s, activo: true }, idx));
+        it.monto = computeBudgetItemTotals({ ...it, activo: true }).total;
+        didPreload = true;
+      }
+    }
+    if (didPreload) persist();
+
     const res = evaluateScenario(scen, liveMonthlyTotal);
     const isVigente = scenariosState.vigenteId === scen.id;
 
@@ -406,7 +423,14 @@ export function renderScenariosView(container, ctx) {
                           `).join('')}
 
                         <form class="sub-add-box" data-form-add-sub="${escapeHtml(it.id)}">
-                          <div class="sub-add-title">+ Agregar suscripción</div>
+                          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                            <div class="sub-add-title">+ Agregar suscripción</div>
+                            ${preloadableSubs.length > 0 ? `
+                              <button type="button" class="btn-pill" data-reload-subs="${escapeHtml(it.id)}" style="min-height:26px;padding:2px 9px;font-size:11px;">
+                                ↻ Cargar de LifeOS
+                              </button>
+                            ` : ''}
+                          </div>
                           <div class="sub-add-grid">
                             <input class="input input-sm" type="text" data-new-sub-name="${escapeHtml(it.id)}" placeholder="Ej. Netflix, Spotify..." required />
                             <input class="input input-sm tabular" type="number" inputmode="decimal" min="0" step="10" data-new-sub-amt="${escapeHtml(it.id)}" placeholder="Monto $" required />
@@ -542,6 +566,7 @@ export function renderScenariosView(container, ctx) {
 
     // Gestión de escenarios
     container.querySelector('#btn-scen-new')?.addEventListener('click', () => {
+      const preloadSubs = getPreloadableSubscriptions(liveData, prefs?.subscriptionSchedule || {});
       const fresh = buildScenarioFromLifeOS(
         { reglas: liveData?.reglas || {}, presupuesto: [] },
         `Escenario ${scenariosState.list.length + 1}`,
@@ -551,6 +576,21 @@ export function renderScenariosView(container, ctx) {
         { id: `b_${Date.now()}_1`, grupo: 'Fijos', concepto: 'Renta', categoriaTx: 'Renta', monto: 3000, quincena: 'Q1', activo: true, notas: '' },
         { id: `b_${Date.now()}_2`, grupo: 'Despensa', concepto: 'Despensa', categoriaTx: 'Despensa', monto: 3500, quincena: 'BOTH', activo: true, notas: '' }
       ];
+      if (preloadSubs.length > 0) {
+        const subItems = preloadSubs.map((s, idx) => normalizeScenarioSubItem({ ...s, activo: true }, idx));
+        const subTotal = round2(subItems.reduce((acc, s) => acc + s.monto, 0));
+        fresh.presupuesto.push({
+          id: `b_${Date.now()}_3`,
+          grupo: 'Fijos',
+          concepto: 'Suscripciones',
+          categoriaTx: 'Suscripcion',
+          monto: subTotal,
+          quincena: 'BOTH',
+          activo: true,
+          notas: '',
+          subItems
+        });
+      }
       scenariosState.list.push(fresh);
       scenariosState.activeId = fresh.id;
       persist();
@@ -843,10 +883,31 @@ export function renderScenariosView(container, ctx) {
         const parent = scen.presupuesto.find((x) => x.id === btn.dataset.parentId);
         if (!parent || !Array.isArray(parent.subItems)) return;
         parent.subItems = parent.subItems.filter((s) => s.id !== btn.dataset.delSub);
-        parent.monto = parent.subItems.length > 0
-          ? computeBudgetItemTotals({ ...parent, activo: true }).total
-          : 0;
+        if (parent.subItems.length === 0) {
+          parent.subItemsCleared = true;
+          parent.monto = 0;
+        } else {
+          parent.monto = computeBudgetItemTotals({ ...parent, activo: true }).total;
+        }
         persist();
+        fullRender();
+      });
+    });
+
+    container.querySelectorAll('[data-reload-subs]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const parent = scen.presupuesto.find((x) => x.id === btn.dataset.reloadSubs);
+        if (!parent) return;
+        const preloadSubs = getPreloadableSubscriptions(liveData, prefs?.subscriptionSchedule || {});
+        if (preloadSubs.length === 0) {
+          onShowToast('No hay suscripciones registradas en LifeOS para cargar.');
+          return;
+        }
+        parent.subItems = preloadSubs.map((s, idx) => normalizeScenarioSubItem({ ...s, activo: true }, idx));
+        parent.subItemsCleared = false;
+        parent.monto = computeBudgetItemTotals({ ...parent, activo: true }).total;
+        persist();
+        onShowToast('Suscripciones cargadas desde LifeOS');
         fullRender();
       });
     });
@@ -865,6 +926,7 @@ export function renderScenariosView(container, ctx) {
         const quincena = qEl?.value === 'Q2' ? 'Q2' : 'Q1';
         if (!nombre) return;
         parent.subItems = parent.subItems || [];
+        parent.subItemsCleared = false;
         const baseId = makeSubId(nombre) || 'sub';
         const uniqueId = parent.subItems.some((s) => s.id === baseId)
           ? `${baseId}_${Date.now().toString(36).slice(-4)}`

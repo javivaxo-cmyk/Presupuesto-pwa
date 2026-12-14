@@ -10,6 +10,7 @@ import {
   computeTdcSummary,
   evaluateScenario,
   getActiveQuincena,
+  getPreloadableSubscriptions,
   getQuincenaRange,
   normalizeScenario,
   parseSubscriptionsFromNote,
@@ -682,4 +683,70 @@ test('computeMonthlyBudgetProgress y computeFixedExpenses siempre desglosan susc
   assert.equal(vigBudgetSub.subItems.length, 2);
   assert.equal(vigBudgetSub.topeQuincena, 200);
   assert.equal(vigBudgetSub.subItems.find((s) => s.id === 'gym_app').topeQuincena, 200);
+});
+
+test('normalizeScenario precarga suscripciones existentes incluso con monto editado o subItems vacío, y respeta subItemsCleared', () => {
+  const data = {
+    presupuesto: [
+      {
+        grupo: 'Fijos',
+        concepto: 'Suscripciones',
+        categoriaTx: 'Suscripcion',
+        tope: 600,
+        notas: 'Nube 50 + IA Pro 350 + Gym App 200'
+      }
+    ],
+    transacciones: [
+      { rowIndex: 10, fechaISO: '2026-11-22', fechaBudgetISO: '2026-11-22', concepto: 'Gym App', monto: 200, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' }
+    ]
+  };
+
+  // Monto distinto a 600 y subItems: [] sin subItemsCleared -> debe precargar las 3
+  const migrated = normalizeScenario(
+    {
+      id: 'scen_edited',
+      nombre: 'Editado',
+      nominaQuincenal: 10000,
+      quincenasMes: 2,
+      presupuesto: [
+        { id: 's1', grupo: 'Fijos', concepto: 'Suscripciones', monto: 850, subItems: [], activo: true }
+      ]
+    },
+    data
+  );
+  assert.equal(migrated.presupuesto[0].subItems.length, 3);
+  assert.equal(migrated.presupuesto[0].monto, 600);
+
+  // Con subItemsCleared: true -> se respeta vacío
+  const cleared = normalizeScenario(
+    {
+      id: 'scen_cleared',
+      nombre: 'Limpio',
+      nominaQuincenal: 10000,
+      quincenasMes: 2,
+      presupuesto: [
+        { id: 's1', grupo: 'Fijos', concepto: 'Suscripciones', monto: 0, subItems: [], subItemsCleared: true, activo: true }
+      ]
+    },
+    data
+  );
+  assert.equal(cleared.presupuesto[0].subItems.length, 0);
+  assert.equal(cleared.presupuesto[0].subItemsCleared, true);
+});
+
+test('getPreloadableSubscriptions infiere suscripciones desde transacciones cuando no hay notas', () => {
+  const dataSinNotas = {
+    presupuesto: [{ grupo: 'Fijos', concepto: 'Suscripciones', categoriaTx: 'Suscripcion', tope: 500, notas: '' }],
+    transacciones: [
+      { rowIndex: 1, fechaISO: '2026-11-02', fechaBudgetISO: '2026-11-02', concepto: 'iCloud', monto: 49, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' },
+      { rowIndex: 2, fechaISO: '2026-11-20', fechaBudgetISO: '2026-11-20', concepto: 'Spotify', monto: 199, tipo: 'Gasto', cuenta: 'KLAR', categoria: 'Suscripcion' },
+      { rowIndex: 3, fechaISO: '2026-12-02', fechaBudgetISO: '2026-12-02', concepto: 'iCloud', monto: 59, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' }
+    ]
+  };
+  const subs = getPreloadableSubscriptions(dataSinNotas);
+  assert.equal(subs.length, 2);
+  assert.deepEqual(subs, [
+    { id: 'icloud', nombre: 'iCloud', monto: 59, quincena: 'Q1' },
+    { id: 'spotify', nombre: 'Spotify', monto: 199, quincena: 'Q2' }
+  ]);
 });
