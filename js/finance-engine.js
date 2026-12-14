@@ -17,6 +17,18 @@ export const DEFAULT_FIXED_SCHEDULE = {
   telefonia: 'Q2'
 };
 
+export const VALID_QUINCENA_MODES = ['Q1', 'Q2', 'BOTH'];
+
+const LEGACY_FIXED_SCHEDULE_KEYS = {
+  renta: ['renta'],
+  prestamo: ['prestamo', 'prestamo_2_pagos', 'prestamo_quincenal'],
+  gasolina: ['gasolina'],
+  suscripcion: ['suscripcion', 'suscripciones'],
+  gym: ['gym'],
+  telefonia: ['telefonia'],
+  extraPrestamo: ['extra_prestamo', 'extra_al_prestamo', 'extraprestamo']
+};
+
 const MONTH_SHORT_ES = [
   'ene', 'feb', 'mar', 'abr', 'may', 'jun',
   'jul', 'ago', 'sep', 'oct', 'nov', 'dic'
@@ -323,7 +335,7 @@ export function normalizeTransactions(rawList = []) {
  * Calcula el resumen total de Tarjetas de Crédito (SIN filtro temporal de quincena).
  * Replica exactamente Finanzas!B25 y Tarjetas!E9:K15.
  */
-export function computeTdcSummary(data, activeQuincena) {
+export function computeTdcSummary(data, activeQuincena, options = {}) {
   const reglas = data.reglas || {};
   const txs = normalizeTransactions(data.transacciones);
   const cards = (data.tarjetas || []).map((c) => ({ ...c }));
@@ -390,16 +402,48 @@ export function computeTdcSummary(data, activeQuincena) {
 
   // Cobertura con la próxima nómina (Finanzas!B24:B29)
   const nominaEstimada = toNumber(reglas.nominaEstimada);
+  const extrasQuincena = toNumber(reglas.ingresosExtraQuincena);
   const efectivoAdicional = toNumber(reglas.efectivoAdicional);
-  const liquidezProxima = round2(nominaEstimada + efectivoAdicional);
+  const liquidezProxima = round2(nominaEstimada + extrasQuincena + efectivoAdicional);
 
   const range = activeQuincena
     ? getQuincenaRange(activeQuincena.year, activeQuincena.month, activeQuincena.q)
     : null;
   const nextPaydayIsQ2End = range ? range.payday === range.q2End : false;
-  const obligacionesAlCobrar = round2(
-    toNumber(reglas.prestamoQuincena) + (nextPaydayIsQ2End ? toNumber(reglas.rentaQ1) : 0)
-  );
+  const nextQ = nextPaydayIsQ2End ? 1 : 2;
+
+  let obligacionesAlCobrar = 0;
+  if (data.vigenteScenario) {
+    const budgetList = Array.isArray(data.presupuesto) ? data.presupuesto : [];
+    for (const item of budgetList) {
+      const legacyId = mapConceptToLegacyFixedId(item);
+      if (legacyId !== 'renta' && legacyId !== 'prestamo') continue;
+      const qMode = normalizeQuincenaMode(item.quincena, resolveConceptQuincena(item));
+      const amt = toNumber(item.tope);
+      if (qMode === 'BOTH') {
+        obligacionesAlCobrar += amt / 2;
+      } else if ((nextQ === 1 && qMode === 'Q1') || (nextQ === 2 && qMode === 'Q2')) {
+        obligacionesAlCobrar += amt;
+      }
+    }
+    obligacionesAlCobrar = round2(obligacionesAlCobrar);
+  } else {
+    const budgetSched = options.budgetSchedule || {};
+    const fixedSched = options.fixedSchedule || {};
+    const rentaQ = resolveConceptQuincena({ concepto: 'Renta', categoriaTx: 'Renta' }, budgetSched, fixedSched);
+    const prestamoQ = resolveConceptQuincena({ concepto: 'Préstamo', categoriaTx: 'Prestamo' }, budgetSched, fixedSched);
+    const rentaAmt = toNumber(reglas.rentaQ1);
+    const prestamoMes = round2(toNumber(reglas.prestamoQuincena) * 2);
+
+    if (rentaQ === 'BOTH') obligacionesAlCobrar += rentaAmt / 2;
+    else if ((nextQ === 1 && rentaQ === 'Q1') || (nextQ === 2 && rentaQ === 'Q2')) obligacionesAlCobrar += rentaAmt;
+
+    if (prestamoQ === 'BOTH') obligacionesAlCobrar += prestamoMes / 2;
+    else if ((nextQ === 1 && prestamoQ === 'Q1') || (nextQ === 2 && prestamoQ === 'Q2')) obligacionesAlCobrar += prestamoMes;
+
+    obligacionesAlCobrar = round2(obligacionesAlCobrar);
+  }
+
   const margenTrasLiquidar = round2(liquidezProxima - obligacionesAlCobrar - saldoTotal);
 
   return {
@@ -413,6 +457,9 @@ export function computeTdcSummary(data, activeQuincena) {
     cards: cardsComputed,
     cobertura: {
       fechaPago: range ? range.payday : null,
+      nextQ,
+      nominaBase: nominaEstimada,
+      extrasQuincena,
       liquidezProxima,
       obligacionesAlCobrar,
       margenTrasLiquidar,
@@ -424,7 +471,7 @@ export function computeTdcSummary(data, activeQuincena) {
 /**
  * Calcula los totales de la quincena seleccionada [start, end).
  */
-export function computeQuincenaSummary(data, qObj, todayISO = getMexicoTodayISO()) {
+export function computeQuincenaSummary(data, qObj, todayISO = getMexicoTodayISO(), options = {}) {
   const range = getQuincenaRange(qObj.year, qObj.month, qObj.q);
   const reglas = data.reglas || {};
   const txs = normalizeTransactions(data.transacciones);
@@ -465,7 +512,33 @@ export function computeQuincenaSummary(data, qObj, todayISO = getMexicoTodayISO(
   gastoVales = round2(gastoVales);
   gastoDebito = round2(gastoDebito);
   const gastoBolsillo = round2(gastoTotal - gastoVales);
-  const topeQuincenalReferencia = round2(toNumber(reglas.topeMensual) / 2);
+
+  let topeQuincenalReferencia = round2(toNumber(reglas.topeMensual) / 2);
+  if (data.vigenteEvaluation?.desgloseQuincenas) {
+    topeQuincenalReferencia = qObj.q === 1
+      ? data.vigenteEvaluation.desgloseQuincenas.q1.presupuesto
+      : data.vigenteEvaluation.desgloseQuincenas.q2.presupuesto;
+  } else if (Array.isArray(data.presupuesto) && data.presupuesto.length > 0) {
+    let q1Sum = 0;
+    let q2Sum = 0;
+    for (const item of data.presupuesto) {
+      if (!item || !item.concepto || item.activo === false) continue;
+      const tope = Math.max(0, toNumber(item.tope));
+      const qMode = resolveConceptQuincena(item, options.budgetSchedule, options.fixedSchedule);
+      if (qMode === 'Q1') q1Sum += tope;
+      else if (qMode === 'Q2') q2Sum += tope;
+      else {
+        q1Sum += tope / 2;
+        q2Sum += tope / 2;
+      }
+    }
+    const presSum = round2(q1Sum + q2Sum);
+    const reglaTope = toNumber(reglas.topeMensual);
+    if (presSum > 0 && (reglaTope <= 0 || presSum >= reglaTope * 0.7)) {
+      topeQuincenalReferencia = qObj.q === 1 ? round2(q1Sum) : round2(q2Sum);
+    }
+  }
+
   const pctTope = topeQuincenalReferencia > 0 ? gastoBolsillo / topeQuincenalReferencia : 0;
 
   let diasRestantes = null;
@@ -522,6 +595,136 @@ export function makeSubId(nombre) {
   return normalizeText(nombre)
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '');
+}
+
+export function normalizeQuincenaMode(val, fallback = 'BOTH') {
+  const u = typeof val === 'string' ? val.trim().toUpperCase() : '';
+  if (VALID_QUINCENA_MODES.includes(u)) return u;
+  return VALID_QUINCENA_MODES.includes(fallback) ? fallback : 'BOTH';
+}
+
+export function makeConceptKey(itemOrName) {
+  if (itemOrName && typeof itemOrName === 'object') {
+    return makeSubId(itemOrName.categoriaTx || itemOrName.concepto || '');
+  }
+  return makeSubId(itemOrName || '');
+}
+
+function mapConceptToLegacyFixedId(item) {
+  const candidates = typeof item === 'object'
+    ? [item?.categoriaTx, item?.concepto]
+    : [item];
+  for (const raw of candidates) {
+    const norm = normalizeText(raw);
+    if (!norm) continue;
+    if (norm === 'renta') return 'renta';
+    if (norm === 'prestamo' || norm === 'prestamo (2 pagos)' || norm === 'prestamo quincenal') return 'prestamo';
+    if (norm === 'gasolina') return 'gasolina';
+    if (norm === 'suscripcion' || norm === 'suscripciones') return 'suscripcion';
+    if (norm === 'gym') return 'gym';
+    if (norm === 'telefonia') return 'telefonia';
+    if (norm === 'extra prestamo' || norm === 'extra al prestamo') return 'extraPrestamo';
+  }
+  return null;
+}
+
+function inferCategoryTx(concepto, fallbackPresupuesto = []) {
+  const norm = normalizeText(concepto);
+  const matched = fallbackPresupuesto.find(
+    (p) => p && (normalizeText(p.concepto) === norm || normalizeText(p.categoriaTx) === norm)
+  );
+  if (matched?.categoriaTx) return matched.categoriaTx;
+
+  const known = {
+    renta: 'Renta',
+    prestamo: 'Prestamo',
+    'prestamo (2 pagos)': 'Prestamo',
+    'prestamo quincenal': 'Prestamo',
+    gasolina: 'Gasolina',
+    gym: 'Gym',
+    telefonia: 'Telefonia',
+    suscripcion: 'Suscripcion',
+    suscripciones: 'Suscripcion',
+    despensa: 'Despensa',
+    'extra prestamo': 'Extra préstamo',
+    'extra al prestamo': 'Extra préstamo'
+  };
+  if (known[norm]) return known[norm];
+  return String(concepto || '').trim() || 'Concepto';
+}
+
+export function resolveConceptQuincena(item, budgetSchedule = {}, fixedSchedule = {}) {
+  if (item?.quincena) {
+    const explicit = normalizeQuincenaMode(item.quincena, '');
+    if (VALID_QUINCENA_MODES.includes(explicit)) return explicit;
+  }
+
+  const key = makeConceptKey(item);
+  if (key && VALID_QUINCENA_MODES.includes(budgetSchedule?.[key])) {
+    return budgetSchedule[key];
+  }
+  const altKey = item && typeof item === 'object' ? makeSubId(item.concepto || '') : '';
+  if (altKey && VALID_QUINCENA_MODES.includes(budgetSchedule?.[altKey])) {
+    return budgetSchedule[altKey];
+  }
+
+  const legacyId = mapConceptToLegacyFixedId(item);
+  if (legacyId) {
+    const legacyKeys = LEGACY_FIXED_SCHEDULE_KEYS[legacyId] || [];
+    for (const lk of legacyKeys) {
+      if (VALID_QUINCENA_MODES.includes(budgetSchedule?.[lk])) {
+        return budgetSchedule[lk];
+      }
+    }
+    if (VALID_QUINCENA_MODES.includes(fixedSchedule?.[legacyId])) {
+      return fixedSchedule[legacyId];
+    }
+    if (VALID_QUINCENA_MODES.includes(DEFAULT_FIXED_SCHEDULE[legacyId])) {
+      return DEFAULT_FIXED_SCHEDULE[legacyId];
+    }
+  }
+
+  return 'BOTH';
+}
+
+export function normalizeScenario(scenario, fallbackData = null) {
+  if (!scenario || typeof scenario !== 'object') return null;
+  const fallbackPres = Array.isArray(fallbackData?.presupuesto) ? fallbackData.presupuesto : [];
+  const rawPres = Array.isArray(scenario.presupuesto) ? scenario.presupuesto : [];
+
+  const presupuesto = rawPres.map((item, idx) => {
+    const concepto = String(item?.concepto || 'Concepto').trim() || 'Concepto';
+    const categoriaTx = String(item?.categoriaTx || inferCategoryTx(concepto, fallbackPres)).trim() || concepto;
+    const matched = fallbackPres.find(
+      (p) => p && (
+        normalizeText(p.categoriaTx) === normalizeText(categoriaTx) ||
+        normalizeText(p.concepto) === normalizeText(concepto)
+      )
+    );
+    const quincena = resolveConceptQuincena({ ...item, concepto, categoriaTx });
+    return {
+      id: item?.id || `b_${idx}_${Date.now()}`,
+      grupo: String(item?.grupo || matched?.grupo || 'Otros').trim() || 'Otros',
+      concepto,
+      categoriaTx,
+      monto: Math.max(0, toNumber(item?.monto ?? item?.tope)),
+      quincena,
+      activo: item?.activo !== false,
+      notas: item?.notas !== undefined ? String(item.notas || '') : String(matched?.notas || '')
+    };
+  });
+
+  return {
+    ...scenario,
+    id: scenario.id || `scen_${Date.now()}`,
+    nombre: String(scenario.nombre || 'Escenario'),
+    nominaQuincenal: Math.max(0, toNumber(scenario.nominaQuincenal)),
+    quincenasMes: Number(scenario.quincenasMes) === 3 ? 3 : 2,
+    ingresosExtra: Array.isArray(scenario.ingresosExtra) ? scenario.ingresosExtra.map((x) => ({ ...x })) : [],
+    presupuesto,
+    ahorrosActivos: scenario.ahorrosActivos !== false,
+    ahorros: Array.isArray(scenario.ahorros) ? scenario.ahorros.map((s) => ({ ...s })) : []
+  };
 }
 
 /**
@@ -595,21 +798,247 @@ export function resolveSubscriptionsSchedule(data, customSubSchedule = {}) {
   return { subscriptions };
 }
 
+function resolveLegacyScheduleFromPrefs(legacyId, customSchedule = {}, budgetSchedule = {}) {
+  const keys = LEGACY_FIXED_SCHEDULE_KEYS[legacyId] || [];
+  for (const k of keys) {
+    if (VALID_QUINCENA_MODES.includes(budgetSchedule?.[k])) {
+      return budgetSchedule[k];
+    }
+  }
+  if (VALID_QUINCENA_MODES.includes(customSchedule?.[legacyId])) {
+    return customSchedule[legacyId];
+  }
+  return DEFAULT_FIXED_SCHEDULE[legacyId] || 'BOTH';
+}
+
 /**
  * Calcula los gastos fijos pendientes para el mes presupuestal y para la quincena seleccionada.
  * Respeta Finanzas!B19 para el pendiente mensual exacto, y aplica schedule (Q1/Q2/BOTH) para Q1.
  * Suscripciones se calcula de forma individual por quincena si existen partidas en la nota.
  * En Q2 todo pendiente mensual restante recae en Q2 para no perder ningún compromiso del mes.
  */
-export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubSchedule = {}) {
+export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubSchedule = {}, budgetSchedule = {}) {
   const reglas = data.reglas || {};
-  const schedule = { ...DEFAULT_FIXED_SCHEDULE, ...customSchedule };
   const txs = normalizeTransactions(data.transacciones);
 
   const r1 = getQuincenaRange(qObj.year, qObj.month, 1);
   const r2 = getQuincenaRange(qObj.year, qObj.month, 2);
   const monthStart = r1.start;
   const monthEnd = r2.end;
+
+  const buildSubItemsResult = (subRowNotas, subPresMes, suscripcionMes, suscripcionQ1, suscripcionQ2) => {
+    const parsed = parseSubscriptionsFromNote(subRowNotas || '');
+    if (parsed.length === 0) return null;
+
+    const subTxs = txs
+      .filter((tx) => !isRegulatorTx(tx) && tx.tipo === 'Gasto' && normalizeText(tx.categoria) === 'suscripcion')
+      .sort((a, b) => {
+        if (a.fechaTime !== b.fechaTime) return b.fechaTime.localeCompare(a.fechaTime);
+        return b.rowIndex - a.rowIndex;
+      });
+
+    const subscriptions = parsed.map((sub) => {
+      const override = customSubSchedule?.[sub.id];
+      if (override === 'Q1' || override === 'Q2') {
+        return { ...sub, quincena: override };
+      }
+      const lastTx = subTxs.find((tx) => matchesSubscriptionTx(tx, sub));
+      if (lastTx) {
+        const q = getActiveQuincena(lastTx.fechaBudgetISO).q;
+        return { ...sub, quincena: q === 2 ? 'Q2' : 'Q1' };
+      }
+      return { ...sub, quincena: 'Q1' };
+    });
+
+    const subItems = subscriptions.map((sub) => {
+      const sumSubInRange = (start, end) => round2(
+        txs
+          .filter((tx) => tx.fechaBudgetISO >= start && tx.fechaBudgetISO < end && matchesSubscriptionTx(tx, sub))
+          .reduce((acc, tx) => acc + tx.monto, 0)
+      );
+      const pagadoQ1 = sumSubInRange(r1.start, r1.end);
+      const pagadoQ2 = sumSubInRange(r2.start, r2.end);
+      const pagadoMes = sumSubInRange(monthStart, monthEnd);
+      const pagadoEnMes = pagadoMes > 0;
+      const pendienteMes = pagadoEnMes ? 0 : sub.monto;
+      const pendienteQuincena = qObj.q === 1
+        ? (sub.quincena === 'Q1' && !pagadoEnMes ? sub.monto : 0)
+        : pendienteMes;
+
+      return {
+        id: sub.id,
+        nombre: sub.nombre,
+        monto: sub.monto,
+        quincena: sub.quincena,
+        pagadoMes,
+        pagadoQuincena: qObj.q === 1 ? pagadoQ1 : pagadoQ2,
+        pendienteMes,
+        pendienteQuincena: round2(pendienteQuincena),
+        pagado: (qObj.q === 1 ? (sub.quincena === 'Q1' ? pagadoEnMes : true) : pagadoEnMes)
+      };
+    });
+
+    const subPendQ = round2(subItems.reduce((acc, s) => acc + s.pendienteQuincena, 0));
+    const subPendMes = round2(subItems.reduce((acc, s) => acc + s.pendienteMes, 0));
+    const totalPres = subPresMes > 0 ? subPresMes : round2(subItems.reduce((acc, s) => acc + s.monto, 0));
+
+    return {
+      id: 'suscripcion',
+      nombre: 'Suscripciones',
+      categoria: 'Suscripcion',
+      cadencia: 'PER_ITEM',
+      presupuestoMes: totalPres,
+      pagadoMes: suscripcionMes,
+      pagadoQuincena: qObj.q === 1 ? suscripcionQ1 : suscripcionQ2,
+      pendienteMes: subPendMes,
+      pendienteQuincena: subPendQ,
+      pagado: subPendQ <= 0.01,
+      subItems
+    };
+  };
+
+  if (data.vigenteScenario) {
+    const items = [];
+    const fixedBudgetItems = (data.presupuesto || []).filter((it) => {
+      if (!it || it.activo === false) return false;
+      const grp = normalizeText(it.grupo);
+      return grp === 'fijos' || grp === 'extra prestamo';
+    });
+
+    for (const item of fixedBudgetItems) {
+      const catName = item.categoriaTx || item.concepto;
+      const legacyId = mapConceptToLegacyFixedId(item);
+      const cadencia = normalizeQuincenaMode(item.quincena, resolveConceptQuincena(item));
+      const presupuestoMes = Math.max(0, toNumber(item.tope));
+      const pagadoQ1 = sumCategoryInRange(txs, r1.start, r1.end, catName);
+      const pagadoQ2 = sumCategoryInRange(txs, r2.start, r2.end, catName);
+      const pagadoMes = sumCategoryInRange(txs, monthStart, monthEnd, catName);
+
+      if (legacyId === 'renta') {
+        const rentaMesPendiente = pagadoQ1 === 0 && pagadoMes === 0 ? presupuestoMes : 0;
+        let pendienteQuincena = rentaMesPendiente;
+        if (qObj.q === 1) {
+          if (cadencia === 'Q2') pendienteQuincena = 0;
+          else if (cadencia === 'BOTH') {
+            pendienteQuincena = round2(Math.min(rentaMesPendiente, Math.max(0, round2(presupuestoMes / 2) - pagadoQ1)));
+          } else pendienteQuincena = rentaMesPendiente;
+        }
+        items.push({
+          id: item.id || 'renta',
+          nombre: item.concepto || 'Renta',
+          categoria: catName,
+          cadencia,
+          presupuestoMes,
+          pagadoMes,
+          pagadoQuincena: qObj.q === 1 ? pagadoQ1 : pagadoQ2,
+          pendienteMes: rentaMesPendiente,
+          pendienteQuincena: round2(pendienteQuincena),
+          pagado: (qObj.q === 1 ? pendienteQuincena : rentaMesPendiente) <= 0.01
+        });
+        continue;
+      }
+
+      if (legacyId === 'prestamo') {
+        if (cadencia === 'BOTH') {
+          const unit = round2(presupuestoMes / 2);
+          const pendQ1 = pagadoQ1 === 0 ? unit : 0;
+          const pendQ2 = pagadoQ2 === 0 ? unit : 0;
+          const mesPend = round2(pendQ1 + pendQ2);
+          const qPend = qObj.q === 1 ? pendQ1 : pendQ2;
+          items.push({
+            id: item.id || 'prestamo',
+            nombre: item.concepto || 'Préstamo quincenal',
+            categoria: catName,
+            cadencia: 'BOTH',
+            presupuestoMes,
+            pagadoMes: round2(pagadoQ1 + pagadoQ2),
+            pagadoQuincena: qObj.q === 1 ? pagadoQ1 : pagadoQ2,
+            pendienteMes: mesPend,
+            pendienteQuincena: round2(qPend),
+            pagado: qPend <= 0.01
+          });
+        } else {
+          const mesPend = round2(Math.max(0, presupuestoMes - pagadoMes));
+          const qPend = qObj.q === 1 ? (cadencia === 'Q1' ? mesPend : 0) : mesPend;
+          items.push({
+            id: item.id || 'prestamo',
+            nombre: item.concepto || 'Préstamo',
+            categoria: catName,
+            cadencia,
+            presupuestoMes,
+            pagadoMes,
+            pagadoQuincena: qObj.q === 1 ? pagadoQ1 : pagadoQ2,
+            pendienteMes: mesPend,
+            pendienteQuincena: round2(qPend),
+            pagado: qPend <= 0.01
+          });
+        }
+        continue;
+      }
+
+      if (legacyId === 'suscripcion' && cadencia === 'BOTH' && item.notas) {
+        const parsed = parseSubscriptionsFromNote(item.notas);
+        const parsedSum = round2(parsed.reduce((acc, s) => acc + s.monto, 0));
+        if (parsed.length > 0 && Math.abs(parsedSum - presupuestoMes) <= 1) {
+          const subRes = buildSubItemsResult(item.notas, presupuestoMes, pagadoMes, pagadoQ1, pagadoQ2);
+          if (subRes) {
+            subRes.id = item.id || 'suscripcion';
+            subRes.nombre = item.concepto || 'Suscripciones';
+            items.push(subRes);
+            continue;
+          }
+        }
+      }
+
+      const pendienteMes = round2(Math.max(0, presupuestoMes - pagadoMes));
+      let pendienteQuincena = 0;
+      if (qObj.q === 1) {
+        if (cadencia === 'Q1') pendienteQuincena = pendienteMes;
+        else if (cadencia === 'BOTH') {
+          const metaQ1 = round2(presupuestoMes / 2);
+          pendienteQuincena = round2(Math.min(pendienteMes, Math.max(0, metaQ1 - pagadoQ1)));
+        }
+      } else {
+        pendienteQuincena = pendienteMes;
+      }
+
+      items.push({
+        id: item.id || makeConceptKey(item),
+        nombre: item.concepto,
+        categoria: catName,
+        cadencia,
+        presupuestoMes,
+        pagadoMes,
+        pagadoQuincena: qObj.q === 1 ? pagadoQ1 : pagadoQ2,
+        pendienteMes,
+        pendienteQuincena,
+        pagado: pendienteQuincena <= 0.01
+      });
+    }
+
+    const pendienteQuincena = round2(items.reduce((acc, it) => acc + it.pendienteQuincena, 0));
+    const pendienteMes = round2(items.reduce((acc, it) => acc + it.pendienteMes, 0));
+    const pagadoQuincenaTotal = round2(items.reduce((acc, it) => acc + it.pagadoQuincena, 0));
+    const itemsPendientes = items.filter((it) => it.pendienteQuincena > 0.01).length;
+
+    return {
+      pendienteQuincena,
+      pendienteMes,
+      pagadoQuincenaTotal,
+      itemsPendientes,
+      items
+    };
+  }
+
+  const schedule = {
+    renta: resolveLegacyScheduleFromPrefs('renta', customSchedule, budgetSchedule),
+    prestamo: resolveLegacyScheduleFromPrefs('prestamo', customSchedule, budgetSchedule),
+    gasolina: resolveLegacyScheduleFromPrefs('gasolina', customSchedule, budgetSchedule),
+    suscripcion: resolveLegacyScheduleFromPrefs('suscripcion', customSchedule, budgetSchedule),
+    extraPrestamo: resolveLegacyScheduleFromPrefs('extraPrestamo', customSchedule, budgetSchedule),
+    gym: resolveLegacyScheduleFromPrefs('gym', customSchedule, budgetSchedule),
+    telefonia: resolveLegacyScheduleFromPrefs('telefonia', customSchedule, budgetSchedule)
+  };
 
   const rentaQ1Pagada = sumCategoryInRange(txs, r1.start, r1.end, 'Renta');
   const rentaMesPagada = sumCategoryInRange(txs, monthStart, monthEnd, 'Renta');
@@ -629,13 +1058,16 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubS
 
   const items = [];
 
-  // 1. Renta (se espera en Q1 por regla LifeOS)
+  // 1. Renta (por defecto Q1 en LifeOS)
   const rentaPresupuesto = toNumber(reglas.rentaQ1);
   const rentaMesPendiente = rentaQ1Pagada === 0 && rentaMesPagada === 0 ? rentaPresupuesto : 0;
-  const rentaQuincenaPendiente =
-    qObj.q === 1
-      ? (schedule.renta === 'Q2' ? 0 : rentaMesPendiente)
-      : (schedule.renta === 'Q2' ? rentaMesPendiente : (rentaMesPagada === 0 && rentaQ1Pagada === 0 ? rentaPresupuesto : 0));
+  let rentaQuincenaPendiente = rentaMesPendiente;
+  if (qObj.q === 1) {
+    if (schedule.renta === 'Q2') rentaQuincenaPendiente = 0;
+    else if (schedule.renta === 'BOTH') {
+      rentaQuincenaPendiente = round2(Math.min(rentaMesPendiente, Math.max(0, round2(rentaPresupuesto / 2) - rentaQ1Pagada)));
+    } else rentaQuincenaPendiente = rentaMesPendiente;
+  }
 
   items.push({
     id: 'renta',
@@ -650,25 +1082,47 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubS
     pagado: (qObj.q === 1 ? rentaQuincenaPendiente : rentaMesPendiente) <= 0.01
   });
 
-  // 2. Préstamo (dos pagos quincenales iguales)
+  // 2. Préstamo (por defecto dos pagos quincenales iguales, adaptable a Q1/Q2)
   const prestamoUnit = toNumber(reglas.prestamoQuincena);
-  const prestamoPendQ1 = prestamoQ1Pagado === 0 ? prestamoUnit : 0;
-  const prestamoPendQ2 = prestamoQ2Pagado === 0 ? prestamoUnit : 0;
-  const prestamoMesPendiente = round2(prestamoPendQ1 + prestamoPendQ2);
-  const prestamoQuincenaPendiente = qObj.q === 1 ? prestamoPendQ1 : prestamoPendQ2;
+  const prestamoTotalMes = round2(prestamoUnit * 2);
+  if (schedule.prestamo === 'BOTH') {
+    const prestamoPendQ1 = prestamoQ1Pagado === 0 ? prestamoUnit : 0;
+    const prestamoPendQ2 = prestamoQ2Pagado === 0 ? prestamoUnit : 0;
+    const prestamoMesPendiente = round2(prestamoPendQ1 + prestamoPendQ2);
+    const prestamoQuincenaPendiente = qObj.q === 1 ? prestamoPendQ1 : prestamoPendQ2;
 
-  items.push({
-    id: 'prestamo',
-    nombre: 'Préstamo quincenal',
-    categoria: 'Prestamo',
-    cadencia: 'BOTH',
-    presupuestoMes: round2(prestamoUnit * 2),
-    pagadoMes: round2(prestamoQ1Pagado + prestamoQ2Pagado),
-    pagadoQuincena: qObj.q === 1 ? prestamoQ1Pagado : prestamoQ2Pagado,
-    pendienteMes: prestamoMesPendiente,
-    pendienteQuincena: round2(prestamoQuincenaPendiente),
-    pagado: prestamoQuincenaPendiente <= 0.01
-  });
+    items.push({
+      id: 'prestamo',
+      nombre: 'Préstamo quincenal',
+      categoria: 'Prestamo',
+      cadencia: 'BOTH',
+      presupuestoMes: prestamoTotalMes,
+      pagadoMes: round2(prestamoQ1Pagado + prestamoQ2Pagado),
+      pagadoQuincena: qObj.q === 1 ? prestamoQ1Pagado : prestamoQ2Pagado,
+      pendienteMes: prestamoMesPendiente,
+      pendienteQuincena: round2(prestamoQuincenaPendiente),
+      pagado: prestamoQuincenaPendiente <= 0.01
+    });
+  } else {
+    const pagadoMesPrestamo = round2(prestamoQ1Pagado + prestamoQ2Pagado);
+    const prestamoMesPendiente = round2(Math.max(0, prestamoTotalMes - pagadoMesPrestamo));
+    const prestamoQuincenaPendiente = qObj.q === 1
+      ? (schedule.prestamo === 'Q1' ? prestamoMesPendiente : 0)
+      : prestamoMesPendiente;
+
+    items.push({
+      id: 'prestamo',
+      nombre: 'Préstamo quincenal',
+      categoria: 'Prestamo',
+      cadencia: schedule.prestamo,
+      presupuestoMes: prestamoTotalMes,
+      pagadoMes: pagadoMesPrestamo,
+      pagadoQuincena: qObj.q === 1 ? prestamoQ1Pagado : prestamoQ2Pagado,
+      pendienteMes: prestamoMesPendiente,
+      pendienteQuincena: round2(prestamoQuincenaPendiente),
+      pagado: prestamoQuincenaPendiente <= 0.01
+    });
+  }
 
   // Helper para fijos mensuales (Gasolina, Gym, Telefonía, Suscripciones, Extra préstamo)
   const addMonthlyFixed = ({ id, nombre, categoria, reglaVal, pagadoMes, pagadoQ1, pagadoQ2 }) => {
@@ -715,53 +1169,17 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubS
     pagadoQ2: sumCategoryInRange(txs, r2.start, r2.end, 'Gasolina')
   });
 
-  const { subscriptions } = resolveSubscriptionsSchedule(data, customSubSchedule);
-  if (subscriptions.length > 0) {
-    const subItems = subscriptions.map((sub) => {
-      const sumSubInRange = (start, end) => round2(
-        txs
-          .filter((tx) => tx.fechaBudgetISO >= start && tx.fechaBudgetISO < end && matchesSubscriptionTx(tx, sub))
-          .reduce((acc, tx) => acc + tx.monto, 0)
-      );
-      const pagadoQ1 = sumSubInRange(r1.start, r1.end);
-      const pagadoQ2 = sumSubInRange(r2.start, r2.end);
-      const pagadoMes = sumSubInRange(monthStart, monthEnd);
-      const pagadoEnMes = pagadoMes > 0;
-      const pendienteMes = pagadoEnMes ? 0 : sub.monto;
-      const pendienteQuincena = qObj.q === 1
-        ? (sub.quincena === 'Q1' && !pagadoEnMes ? sub.monto : 0)
-        : pendienteMes;
+  const presList = Array.isArray(data?.presupuesto) ? data.presupuesto : [];
+  const subRow = presList.find(
+    (p) => normalizeText(p?.categoriaTx) === 'suscripcion' || normalizeText(p?.concepto).startsWith('suscrip')
+  );
+  const suscripcionQ2 = sumCategoryInRange(txs, r2.start, r2.end, 'Suscripcion');
+  const subItemResult = schedule.suscripcion === 'BOTH'
+    ? buildSubItemsResult(subRow?.notas || '', toNumber(reglas.suscripcion), suscripcionMes, suscripcionQ1, suscripcionQ2)
+    : null;
 
-      return {
-        id: sub.id,
-        nombre: sub.nombre,
-        monto: sub.monto,
-        quincena: sub.quincena,
-        pagadoMes,
-        pagadoQuincena: qObj.q === 1 ? pagadoQ1 : pagadoQ2,
-        pendienteMes,
-        pendienteQuincena: round2(pendienteQuincena),
-        pagado: (qObj.q === 1 ? (sub.quincena === 'Q1' ? pagadoEnMes : true) : pagadoEnMes)
-      };
-    });
-
-    const subPendQ = round2(subItems.reduce((acc, s) => acc + s.pendienteQuincena, 0));
-    const subPendMes = round2(subItems.reduce((acc, s) => acc + s.pendienteMes, 0));
-    const subPresMes = toNumber(reglas.suscripcion) || round2(subItems.reduce((acc, s) => acc + s.monto, 0));
-
-    items.push({
-      id: 'suscripcion',
-      nombre: 'Suscripciones',
-      categoria: 'Suscripcion',
-      cadencia: 'PER_ITEM',
-      presupuestoMes: subPresMes,
-      pagadoMes: suscripcionMes,
-      pagadoQuincena: qObj.q === 1 ? suscripcionQ1 : sumCategoryInRange(txs, r2.start, r2.end, 'Suscripcion'),
-      pendienteMes: subPendMes,
-      pendienteQuincena: subPendQ,
-      pagado: subPendQ <= 0.01,
-      subItems
-    });
+  if (subItemResult) {
+    items.push(subItemResult);
   } else {
     addMonthlyFixed({
       id: 'suscripcion',
@@ -770,7 +1188,7 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubS
       reglaVal: reglas.suscripcion,
       pagadoMes: suscripcionMes,
       pagadoQ1: suscripcionQ1,
-      pagadoQ2: sumCategoryInRange(txs, r2.start, r2.end, 'Suscripcion')
+      pagadoQ2: suscripcionQ2
     });
   }
 
@@ -819,58 +1237,162 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubS
 }
 
 /**
- * Calcula el progreso del presupuesto mensual del mes seleccionado (por categoría).
+ * Calcula el progreso del presupuesto mensual del mes seleccionado (por categoría),
+ * incluyendo también el prorrateo/asignación por quincena (Qna 1 / Qna 2 / Ambas).
  */
-export function computeMonthlyBudgetProgress(data, qObj) {
+export function computeMonthlyBudgetProgress(data, qObj, options = {}) {
   const txs = normalizeTransactions(data.transacciones);
-  const budgetItems = (data.presupuesto || []).filter((item) => item && item.concepto);
+  const budgetItems = (data.presupuesto || []).filter((item) => item && item.concepto && item.activo !== false);
+  const isVigente = Boolean(data.vigenteScenario);
 
   const r1 = getQuincenaRange(qObj.year, qObj.month, 1);
   const r2 = getQuincenaRange(qObj.year, qObj.month, 2);
+  const activeRange = qObj.q === 1 ? r1 : r2;
 
-  // Sumar por categoría en el mes calendario del presupuesto (como Presupuesto usa columnas MES/AÑO)
-  // y también en el rango quincenal efectivo [r1.start, r2.end).
   const spendEffectiveMonthByCat = {};
+  const spendQuincenaByCat = {};
   for (const tx of txs) {
     if (isRegulatorTx(tx) || tx.tipo !== 'Gasto') continue;
+    const key = (tx.categoria || 'Otro').trim().toLowerCase();
     if (tx.fechaBudgetISO >= r1.start && tx.fechaBudgetISO < r2.end) {
-      const key = (tx.categoria || 'Otro').trim().toLowerCase();
       spendEffectiveMonthByCat[key] = round2((spendEffectiveMonthByCat[key] || 0) + tx.monto);
     }
+    if (tx.fechaBudgetISO >= activeRange.start && tx.fechaBudgetISO < activeRange.end) {
+      spendQuincenaByCat[key] = round2((spendQuincenaByCat[key] || 0) + tx.monto);
+    }
   }
+
+  let totalTopeQ1 = 0;
+  let totalTopeQ2 = 0;
 
   const rows = budgetItems.map((item) => {
     const catKey = (item.categoriaTx || item.concepto || '').trim().toLowerCase();
     const tope = toNumber(item.tope);
-    const gastoReal = typeof item.gastoReal === 'number' && !Number.isNaN(item.gastoReal)
+    const quincena = resolveConceptQuincena(item, options.budgetSchedule, options.fixedSchedule);
+
+    if (quincena === 'Q1') totalTopeQ1 += tope;
+    else if (quincena === 'Q2') totalTopeQ2 += tope;
+    else {
+      totalTopeQ1 += tope / 2;
+      totalTopeQ2 += tope / 2;
+    }
+
+    const gastoReal = !isVigente && typeof item.gastoReal === 'number' && !Number.isNaN(item.gastoReal)
       ? item.gastoReal
       : (spendEffectiveMonthByCat[catKey] || 0);
-    // Si tenemos transacciones cargadas para el periodo efectivo, calculamos sobre efectivo si difiere solo cuando no viene de la hoja
     const gastoCalc = spendEffectiveMonthByCat[catKey] ?? gastoReal;
-    const pct = tope > 0 ? gastoCalc / tope : 0;
+    const pct = tope > 0 ? gastoCalc / tope : (gastoCalc > 0 ? 1.01 : 0);
     let estado = 'En rango';
     if (pct > 1) estado = 'Excedido';
     else if (pct >= 0.85) estado = 'Alerta';
 
+    const topeQuincena = quincena === 'Q1'
+      ? (qObj.q === 1 ? tope : 0)
+      : (quincena === 'Q2' ? (qObj.q === 2 ? tope : 0) : round2(tope / 2));
+    const gastoQuincena = spendQuincenaByCat[catKey] || 0;
+    const disponibleQuincena = round2(topeQuincena - gastoQuincena);
+    const pctQuincena = topeQuincena > 0 ? gastoQuincena / topeQuincena : (gastoQuincena > 0 ? 1.01 : 0);
+
+    let estadoQuincena = 'En rango';
+    if (topeQuincena <= 0 && gastoQuincena <= 0) estadoQuincena = 'Otra quincena';
+    else if (pctQuincena > 1) estadoQuincena = 'Excedido';
+    else if (pctQuincena >= 0.85) estadoQuincena = 'Alerta';
+
     return {
+      id: item.id || makeConceptKey(item),
       grupo: item.grupo || 'Otros',
       concepto: item.concepto,
       categoriaTx: item.categoriaTx || item.concepto,
+      quincena,
       tope,
       gastoReal: round2(gastoCalc),
       disponible: round2(tope - gastoCalc),
       pct,
-      estado
+      estado,
+      topeQuincena: round2(topeQuincena),
+      gastoQuincena: round2(gastoQuincena),
+      disponibleQuincena,
+      pctQuincena,
+      estadoQuincena
     };
   });
 
   const excedidas = rows.filter((r) => r.estado === 'Excedido');
   const alertas = rows.filter((r) => r.estado === 'Alerta');
+  const excedidasQuincena = rows.filter((r) => r.estadoQuincena === 'Excedido');
+  const alertasQuincena = rows.filter((r) => r.estadoQuincena === 'Alerta');
+
+  const totalTopeMes = round2(rows.reduce((acc, r) => acc + r.tope, 0));
+  const totalGastoMes = round2(rows.reduce((acc, r) => acc + r.gastoReal, 0));
+  const totalTopeQuincena = round2(rows.reduce((acc, r) => acc + r.topeQuincena, 0));
+  const totalGastoQuincena = round2(rows.reduce((acc, r) => acc + r.gastoQuincena, 0));
 
   return {
     rows,
     excedidas,
-    alertas
+    alertas,
+    excedidasQuincena,
+    alertasQuincena,
+    totalTopeMes,
+    totalGastoMes,
+    totalTopeQ1: round2(totalTopeQ1),
+    totalTopeQ2: round2(totalTopeQ2),
+    totalTopeQuincena,
+    totalGastoQuincena
+  };
+}
+
+/**
+ * Adapta una copia virtual de los datos de LifeOS al escenario vigente seleccionado,
+ * sin mutar el payload original sincronizado desde Drive.
+ */
+export function applyVigenteScenario(baseData, vigenteScenario) {
+  if (!vigenteScenario) return baseData;
+  const base = baseData || { reglas: {}, tarjetas: [], presupuesto: [], transacciones: [] };
+  const scen = normalizeScenario(vigenteScenario, base);
+  if (!scen) return base;
+
+  const evalRes = evaluateScenario(scen);
+  const activeItems = scen.presupuesto.filter((item) => item && item.activo !== false);
+
+  const presupuestoEfectivo = activeItems.map((item) => ({
+    id: item.id,
+    grupo: item.grupo || 'Otros',
+    concepto: item.concepto,
+    categoriaTx: item.categoriaTx || item.concepto,
+    tope: Math.max(0, toNumber(item.monto)),
+    quincena: normalizeQuincenaMode(item.quincena, resolveConceptQuincena(item)),
+    notas: item.notas || ''
+  }));
+
+  const sumByLegacy = (legacyKey) => round2(
+    presupuestoEfectivo
+      .filter((it) => mapConceptToLegacyFixedId(it) === legacyKey)
+      .reduce((acc, it) => acc + it.tope, 0)
+  );
+
+  const prestamoTotal = sumByLegacy('prestamo');
+  const reglasBase = base.reglas || {};
+  const reglasEfectivas = {
+    ...reglasBase,
+    topeMensual: evalRes.presupuestoTotal,
+    nominaEstimada: evalRes.nominaQuincenal,
+    ingresosExtraQuincena: round2(evalRes.extrasTotal / evalRes.numQuincenas),
+    rentaQ1: sumByLegacy('renta'),
+    prestamoQuincena: round2(prestamoTotal / 2),
+    gasolina: sumByLegacy('gasolina'),
+    gym: sumByLegacy('gym'),
+    telefonia: sumByLegacy('telefonia'),
+    suscripcion: sumByLegacy('suscripcion'),
+    extraPrestamo: sumByLegacy('extraPrestamo')
+  };
+
+  return {
+    ...base,
+    reglas: reglasEfectivas,
+    presupuesto: presupuestoEfectivo,
+    vigenteScenario: scen,
+    vigenteEvaluation: evalRes
   };
 }
 
@@ -880,20 +1402,35 @@ export function computeMonthlyBudgetProgress(data, qObj) {
 export function computeDashboardState(data, selectedQuincena, options = {}) {
   const todayISO = options.todayISO || getMexicoTodayISO();
   const qObj = selectedQuincena || getActiveQuincena(todayISO);
+  const effectiveData = options.vigenteScenario
+    ? applyVigenteScenario(data, options.vigenteScenario)
+    : data;
 
-  const tdc = computeTdcSummary(data, qObj);
-  const quincena = computeQuincenaSummary(data, qObj, todayISO);
+  const fixedSchedule = options.fixedSchedule || {};
+  const budgetSchedule = options.budgetSchedule || {};
+  const subscriptionSchedule = options.subscriptionSchedule || {};
+
+  const tdc = computeTdcSummary(effectiveData, qObj, { fixedSchedule, budgetSchedule });
+  const quincena = computeQuincenaSummary(effectiveData, qObj, todayISO, { fixedSchedule, budgetSchedule });
   const fijos = computeFixedExpenses(
-    data,
+    effectiveData,
     qObj,
-    options.fixedSchedule || {},
-    options.subscriptionSchedule || {}
+    fixedSchedule,
+    subscriptionSchedule,
+    budgetSchedule
   );
-  const presupuesto = computeMonthlyBudgetProgress(data, qObj);
+  const presupuesto = computeMonthlyBudgetProgress(effectiveData, qObj, { fixedSchedule, budgetSchedule });
 
   return {
     quincenaInfo: formatQuincenaLabel(qObj),
     selectedQuincena: qObj,
+    vigenteScenario: effectiveData?.vigenteScenario
+      ? {
+          id: effectiveData.vigenteScenario.id,
+          nombre: effectiveData.vigenteScenario.nombre,
+          evaluacion: effectiveData.vigenteEvaluation
+        }
+      : null,
     tdc,
     quincena,
     fijos,
@@ -905,9 +1442,9 @@ export function computeDashboardState(data, selectedQuincena, options = {}) {
  * Evalúa un escenario hipotético completo:
  * - nominaQuincenal * numeroQuincenas (2 o 3)
  * - ingresosExtra (lista editable con toggle activo)
- * - itemsPresupuesto (lista editable: agregar, editar, quitar, toggle activo)
+ * - itemsPresupuesto (lista editable: agregar, editar, quitar, toggle activo, quincena Q1/Q2/BOTH)
  * - ahorros (toggle maestro + metas editables en monto fijo MXN o % del excedente/ingreso)
- * Devuelve presupuesto total, ahorro total, ingresos totales y balance libre/déficit.
+ * Devuelve presupuesto total, ahorro total, ingresos totales, balance libre/déficit y desglose Q1/Q2.
  */
 export function evaluateScenario(scenario, liveMonthlyBudgetTotal = 0) {
   const nominaQuincenal = Math.max(0, toNumber(scenario.nominaQuincenal));
@@ -923,15 +1460,30 @@ export function evaluateScenario(scenario, liveMonthlyBudgetTotal = 0) {
   const budgetItems = Array.isArray(scenario.presupuesto) ? scenario.presupuesto : [];
   const presupuestoPorGrupo = {};
   let presupuestoTotal = 0;
+  let q1Presupuesto = 0;
+  let q2Presupuesto = 0;
 
   for (const item of budgetItems) {
     if (item.activo === false) continue;
     const monto = Math.max(0, toNumber(item.monto));
     const grupo = (item.grupo || 'Otros').trim() || 'Otros';
+    const qMode = normalizeQuincenaMode(item.quincena, resolveConceptQuincena(item));
+
     presupuestoTotal += monto;
     presupuestoPorGrupo[grupo] = round2((presupuestoPorGrupo[grupo] || 0) + monto);
+
+    if (qMode === 'Q1') {
+      q1Presupuesto += monto;
+    } else if (qMode === 'Q2') {
+      q2Presupuesto += monto;
+    } else {
+      q1Presupuesto += monto / 2;
+      q2Presupuesto += monto / 2;
+    }
   }
   presupuestoTotal = round2(presupuestoTotal);
+  q1Presupuesto = round2(q1Presupuesto);
+  q2Presupuesto = round2(q2Presupuesto);
 
   const excedenteAntesAhorro = round2(ingresosTotales - presupuestoTotal);
 
@@ -964,6 +1516,8 @@ export function evaluateScenario(scenario, liveMonthlyBudgetTotal = 0) {
   else if (ingresosTotales > 0 && balanceLibre / ingresosTotales < 0.05) estado = 'tight';
 
   const divisorQuincenal = numQuincenas;
+  const qIngresos = round2(nominaQuincenal + extrasTotal / divisorQuincenal);
+  const qAhorro = round2(ahorroTotal / divisorQuincenal);
 
   return {
     nominaQuincenal,
@@ -986,6 +1540,20 @@ export function evaluateScenario(scenario, liveMonthlyBudgetTotal = 0) {
       ahorro: round2(ahorroTotal / divisorQuincenal),
       libre: round2(balanceLibre / divisorQuincenal)
     },
+    desgloseQuincenas: {
+      q1: {
+        ingresos: qIngresos,
+        presupuesto: q1Presupuesto,
+        ahorro: qAhorro,
+        libre: round2(qIngresos - q1Presupuesto - qAhorro)
+      },
+      q2: {
+        ingresos: qIngresos,
+        presupuesto: q2Presupuesto,
+        ahorro: qAhorro,
+        libre: round2(qIngresos - q2Presupuesto - qAhorro)
+      }
+    },
     deltaVsLifeOS: liveMonthlyBudgetTotal > 0 ? round2(presupuestoTotal - liveMonthlyBudgetTotal) : 0
   };
 }
@@ -993,7 +1561,7 @@ export function evaluateScenario(scenario, liveMonthlyBudgetTotal = 0) {
 /**
  * Construye un escenario inicial clonado desde el presupuesto real de LifeOS.
  */
-export function buildScenarioFromLifeOS(data, name = 'Mi Presupuesto Actual') {
+export function buildScenarioFromLifeOS(data, name = 'Mi Presupuesto Actual', prefs = {}) {
   const reglas = data?.reglas || {};
   const basePresupuesto = Array.isArray(data?.presupuesto) && data.presupuesto.length > 0
     ? data.presupuesto
@@ -1003,8 +1571,11 @@ export function buildScenarioFromLifeOS(data, name = 'Mi Presupuesto Actual') {
     id: `item_${idx}_${Date.now()}`,
     grupo: item.grupo || 'Otros',
     concepto: item.concepto || 'Concepto',
+    categoriaTx: item.categoriaTx || item.concepto || 'Concepto',
     monto: toNumber(item.tope),
-    activo: true
+    quincena: resolveConceptQuincena(item, prefs.budgetSchedule, prefs.fixedSchedule),
+    activo: true,
+    notas: item.notas || ''
   }));
 
   return {

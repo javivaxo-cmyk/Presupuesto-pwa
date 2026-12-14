@@ -16,6 +16,13 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function formatQuincenaTag(qMode) {
+  if (qMode === 'Q1') return 'Qna 1';
+  if (qMode === 'Q2') return 'Qna 2';
+  if (qMode === 'PER_ITEM') return 'Por ítem';
+  return 'Ambas';
+}
+
 export function renderTxIcon(tipo) {
   if (tipo === 'Ingreso') {
     return `
@@ -83,10 +90,12 @@ function renderQuincenaMoodFace(pctTope, capPct) {
 }
 
 export function renderDashboardView(container, state, uiState, handlers) {
-  const { tdc, quincena, fijos, presupuesto, quincenaInfo } = state;
+  const { tdc, quincena, fijos, presupuesto, quincenaInfo, vigenteScenario } = state;
   const fixedScope = uiState.fixedScope === 'mes' ? 'mes' : 'quincena';
+  const budgetScope = uiState.budgetScope === 'quincena' ? 'quincena' : 'mes';
   const showTdcDetail = Boolean(uiState.showTdcDetail);
   const showFixedDetail = Boolean(uiState.showFixedDetail);
+  const showAllBudget = Boolean(uiState.showAllBudget);
 
   const utilPct = Math.round(tdc.utilizacionGlobal * 1000) / 10;
   const quincenaCapPct = Math.round(quincena.pctTope * 100);
@@ -96,14 +105,24 @@ export function renderDashboardView(container, state, uiState, handlers) {
   const activeCards = tdc.cards.filter((c) => c.saldoVivo > 0.01);
   const recommendedCards = tdc.cards.filter((c) => c.recommendedNow);
   const recentTxs = quincena.transacciones.slice(0, 5);
-  const highlightBudget = presupuesto.rows
+
+  const isBudgetQ = budgetScope === 'quincena';
+  const scopedRows = (isBudgetQ
+    ? presupuesto.rows.filter((r) => r.topeQuincena > 0 || r.gastoQuincena > 0)
+    : presupuesto.rows
+  )
     .slice()
-    .sort((a, b) => b.pct - a.pct)
-    .slice(0, 5);
-  const totalBudgetCap = presupuesto.rows.reduce((acc, r) => acc + (Number(r.tope) || 0), 0);
-  const totalBudgetSpent = presupuesto.rows.reduce((acc, r) => acc + (Number(r.gastoReal) || 0), 0);
+    .sort((a, b) => (isBudgetQ ? b.pctQuincena - a.pctQuincena : b.pct - a.pct));
+
+  const sparkBudget = scopedRows.slice(0, 5);
+  const visibleBudgetRows = showAllBudget ? scopedRows : scopedRows.slice(0, 5);
+
+  const totalBudgetCap = isBudgetQ ? presupuesto.totalTopeQuincena : presupuesto.totalTopeMes;
+  const totalBudgetSpent = isBudgetQ ? presupuesto.totalGastoQuincena : presupuesto.totalGastoMes;
   const totalBudgetRemaining = totalBudgetCap - totalBudgetSpent;
+  const activeOverCount = isBudgetQ ? presupuesto.excedidasQuincena.length : presupuesto.excedidas.length;
   const isDemo = Boolean(uiState.isDemo);
+  const vigEval = vigenteScenario?.evaluacion || null;
 
   const covBadge = tdc.cobertura.cubreTotal
     ? `<span class="kpi-rank accent">Cubierto · +${escapeHtml(formatMXN(tdc.cobertura.margenTrasLiquidar))}</span>`
@@ -121,6 +140,21 @@ export function renderDashboardView(container, state, uiState, handlers) {
           <span><strong>Modo Demo</strong> · Conecta tu hoja LifeOS en ⚙️ para ver tus cifras reales</span>
         </div>
         <button type="button" class="btn-pill" id="btn-demo-connect" style="min-height:32px;padding:4px 12px;white-space:nowrap;">Conectar</button>
+      </div>
+    ` : ''}
+
+    ${vigenteScenario ? `
+      <div class="vigente-banner">
+        <div class="vigente-banner-text">
+          <span class="status-dot ok"></span>
+          <div style="min-width:0;">
+            <div><strong>Escenario vigente:</strong> ${escapeHtml(vigenteScenario.nombre)}</div>
+            <div style="font-size:11px;color:var(--text-secondary);">
+              Presupuesto ${escapeHtml(formatMXN(vigEval.presupuestoTotal, { decimals: 0 }))}/mes${vigEval.ahorroTotal > 0 ? ` · Meta ahorro ${escapeHtml(formatMXN(vigEval.ahorroTotal, { decimals: 0 }))}` : ''}
+            </div>
+          </div>
+        </div>
+        <button type="button" class="btn-pill" data-goto="escenarios" style="min-height:32px;padding:4px 12px;white-space:nowrap;">Editar</button>
       </div>
     ` : ''}
 
@@ -261,18 +295,22 @@ export function renderDashboardView(container, state, uiState, handlers) {
         ${fijos.items.map((item) => {
           const pend = fixedScope === 'mes' ? item.pendienteMes : item.pendienteQuincena;
           const pag = fixedScope === 'mes' ? item.pagadoMes : item.pagadoQuincena;
-          const isOk = pend <= 0.01;
+          const scheduledOtherQ = fixedScope === 'quincena'
+            && state.selectedQuincena.q === 1
+            && item.cadencia === 'Q2'
+            && item.pendienteMes > 0.01;
+          const isOk = pend <= 0.01 && !scheduledOtherQ;
           const subHtml = Array.isArray(item.subItems) && item.subItems.length > 0
             ? `
               <div style="margin-left:14px;padding-left:10px;border-left:2px solid var(--border);display:flex;flex-direction:column;gap:5px;">
                 ${item.subItems.map((sub) => {
                   const subPend = fixedScope === 'mes' ? sub.pendienteMes : sub.pendienteQuincena;
-                  const scheduledOtherQ = fixedScope === 'quincena' && state.selectedQuincena.q === 1 && sub.quincena === 'Q2' && sub.pendienteMes > 0.01;
-                  const subOk = subPend <= 0.01 && !scheduledOtherQ;
+                  const subOtherQ = fixedScope === 'quincena' && state.selectedQuincena.q === 1 && sub.quincena === 'Q2' && sub.pendienteMes > 0.01;
+                  const subOk = subPend <= 0.01 && !subOtherQ;
                   let rightTxt = formatMXN(subPend);
                   let rightColor = 'var(--warn)';
-                  if (scheduledOtherQ) {
-                    rightTxt = `Prog. Q2 (${formatMXN(sub.monto, { decimals: 0 })})`;
+                  if (subOtherQ) {
+                    rightTxt = `Prog. Qna 2 (${formatMXN(sub.monto, { decimals: 0 })})`;
                     rightColor = 'var(--text-muted)';
                   } else if (subOk) {
                     rightTxt = 'Cubierto';
@@ -281,8 +319,8 @@ export function renderDashboardView(container, state, uiState, handlers) {
                   return `
                     <div class="mini-row" style="padding:6px 9px;font-size:12.5px;">
                       <div class="mini-row-left">
-                        <span class="status-dot ${subOk ? 'ok' : (scheduledOtherQ ? 'danger' : 'pending')}" style="${scheduledOtherQ ? 'background:var(--info);box-shadow:0 0 8px rgba(86,204,242,0.65);' : ''}"></span>
-                        <span>${escapeHtml(sub.nombre)} <span style="font-size:10.5px;color:var(--text-muted);">(${escapeHtml(sub.quincena)})</span></span>
+                        <span class="status-dot ${subOk ? 'ok' : (subOtherQ ? 'danger' : 'pending')}" style="${subOtherQ ? 'background:var(--info);box-shadow:0 0 8px rgba(86,204,242,0.65);' : ''}"></span>
+                        <span>${escapeHtml(sub.nombre)} <span style="font-size:10.5px;color:var(--text-muted);">(${escapeHtml(formatQuincenaTag(sub.quincena))})</span></span>
                       </div>
                       <span class="tabular" style="font-weight:700;color:${rightColor};">${escapeHtml(rightTxt)}</span>
                     </div>
@@ -292,17 +330,25 @@ export function renderDashboardView(container, state, uiState, handlers) {
             `
             : '';
 
+          let mainRightTxt = isOk ? 'Cubierto' : formatMXN(pend);
+          let mainRightColor = isOk ? 'var(--accent-bright)' : 'var(--warn)';
+          if (scheduledOtherQ) {
+            mainRightTxt = `Prog. Qna 2 (${formatMXN(item.pendienteMes, { decimals: 0 })})`;
+            mainRightColor = 'var(--text-muted)';
+          }
+
           return `
             <div class="mini-row">
               <div class="mini-row-left">
-                <span class="status-dot ${isOk ? 'ok' : 'pending'}"></span>
+                <span class="status-dot ${isOk ? 'ok' : (scheduledOtherQ ? 'danger' : 'pending')}" style="${scheduledOtherQ ? 'background:var(--info);box-shadow:0 0 8px rgba(86,204,242,0.65);' : ''}"></span>
                 <div>
                   <strong>${escapeHtml(item.nombre)}</strong>
+                  ${item.cadencia !== 'PER_ITEM' ? `<span class="q-tag">${escapeHtml(formatQuincenaTag(item.cadencia))}</span>` : ''}
                   <div style="font-size:11px;color:var(--text-muted);">Pagado: ${escapeHtml(formatMXN(pag))}</div>
                 </div>
               </div>
-              <span class="tabular" style="font-weight:700;color:${isOk ? 'var(--accent-bright)' : 'var(--warn)'};">
-                ${isOk ? 'Cubierto' : escapeHtml(formatMXN(pend))}
+              <span class="tabular" style="font-weight:700;color:${mainRightColor};">
+                ${escapeHtml(mainRightTxt)}
               </span>
             </div>
             ${subHtml}
@@ -328,7 +374,7 @@ export function renderDashboardView(container, state, uiState, handlers) {
       </div>
     </div>
 
-    <!-- PRESUPUESTO DEL MES -->
+    <!-- PRESUPUESTO DEL MES / QUINCENA -->
     <section class="card">
       <div class="kpi-header" style="margin-bottom:12px;">
         <div class="kpi-title-row">
@@ -341,19 +387,26 @@ export function renderDashboardView(container, state, uiState, handlers) {
           </span>
           <div>
             <p class="kpi-label">Semáforo presupuesto</p>
-            <p class="kpi-subline">Categorías de mayor consumo</p>
+            <p class="kpi-subline">${isBudgetQ ? `Programado para Qna ${state.selectedQuincena.q}` : 'Categorías de mayor consumo'}</p>
           </div>
         </div>
-        <span class="kpi-rank ${presupuesto.excedidas.length > 0 ? 'danger' : 'accent'}">
-          ${presupuesto.excedidas.length > 0 ? `${presupuesto.excedidas.length} excedida(s)` : 'En rango'}
-        </span>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
+          <span class="kpi-rank ${activeOverCount > 0 ? 'danger' : 'accent'}">
+            ${activeOverCount > 0 ? `${activeOverCount} excedida(s)` : 'En rango'}
+          </span>
+          <div class="seg-control" role="group" aria-label="Alcance del presupuesto">
+            <button type="button" class="seg-btn ${isBudgetQ ? 'active' : ''}" data-budget-scope="quincena">Qna ${state.selectedQuincena.q}</button>
+            <button type="button" class="seg-btn ${!isBudgetQ ? 'active' : ''}" data-budget-scope="mes">Mes</button>
+          </div>
+        </div>
       </div>
 
-      ${highlightBudget.length > 0 ? `
+      ${sparkBudget.length > 0 ? `
         <div class="velvet-spark-bars" aria-hidden="true">
-          ${highlightBudget.map((b) => {
-            const pct = Math.round(b.pct * 100);
-            const cls = b.pct > 1 ? 'danger' : (b.pct >= 0.85 ? 'warn' : '');
+          ${sparkBudget.map((b) => {
+            const pctRaw = isBudgetQ ? b.pctQuincena : b.pct;
+            const pct = Math.round(pctRaw * 100);
+            const cls = pctRaw > 1 ? 'danger' : (pctRaw >= 0.85 ? 'warn' : '');
             const h = Math.max(10, Math.min(100, pct));
             return `
               <div class="spark-col">
@@ -370,49 +423,71 @@ export function renderDashboardView(container, state, uiState, handlers) {
 
       <div class="budget-summary-strip">
         <div class="budget-summary-box">
-          <span class="budget-summary-lbl">Ejercido del mes</span>
+          <span class="budget-summary-lbl">${isBudgetQ ? `Ejercido en Qna ${state.selectedQuincena.q}` : 'Ejercido del mes'}</span>
           <span class="budget-summary-val tabular">${escapeHtml(formatMXN(totalBudgetSpent, { decimals: 0 }))}</span>
           <span class="budget-summary-sub tabular">de ${escapeHtml(formatMXN(totalBudgetCap, { decimals: 0 }))}</span>
         </div>
         <div class="budget-summary-box">
-          <span class="budget-summary-lbl">${totalBudgetRemaining >= 0 ? 'Disponible del mes' : 'Excedente del mes'}</span>
+          <span class="budget-summary-lbl">${totalBudgetRemaining >= 0 ? (isBudgetQ ? `Disponible Qna ${state.selectedQuincena.q}` : 'Disponible del mes') : (isBudgetQ ? `Excedente Qna ${state.selectedQuincena.q}` : 'Excedente del mes')}</span>
           <span class="budget-summary-val tabular" style="color:${totalBudgetRemaining >= 0 ? 'var(--accent-bright)' : 'var(--danger)'};">
             ${escapeHtml(formatMXN(Math.abs(totalBudgetRemaining), { decimals: 0 }))}
           </span>
-          <span class="budget-summary-sub">${presupuesto.rows.length} categorías activas</span>
+          <span class="budget-summary-sub">${scopedRows.length} categoría${scopedRows.length === 1 ? '' : 's'} activa${scopedRows.length === 1 ? '' : 's'}</span>
         </div>
       </div>
 
+      ${vigEval && vigEval.ahorroTotal > 0 ? `
+        <div class="vigente-saving-note tabular">
+          <span>Meta de ahorro (${escapeHtml(vigenteScenario.nombre)})</span>
+          <strong>${escapeHtml(formatMXN(isBudgetQ ? (state.selectedQuincena.q === 1 ? vigEval.desgloseQuincenas.q1.ahorro : vigEval.desgloseQuincenas.q2.ahorro) : vigEval.ahorroTotal, { decimals: 0 }))}${isBudgetQ ? ' / qna' : ' / mes'}</strong>
+        </div>
+      ` : ''}
+
       <div class="budget-ledger">
-        ${highlightBudget.map((b) => {
-          const disp = Number(b.disponible) || 0;
-          const isOver = disp < -0.01;
-          const isAtLimit = disp >= -0.01 && disp <= 0.01;
-          const isWarn = !isOver && (isAtLimit || b.pct >= 0.85);
-          const dotCls = isOver ? 'danger' : (isWarn ? 'pending' : 'ok');
-          const pillCls = isOver ? 'danger' : (isWarn ? 'warn' : 'ok');
-          let pillText = `Restan ${formatMXN(disp, { decimals: 0 })}`;
-          if (isOver) {
-            pillText = `Exced. +${formatMXN(Math.abs(disp), { decimals: 0 })}`;
-          } else if (isAtLimit) {
-            pillText = 'Al límite';
-          }
-          return `
-            <div class="budget-ledger-row">
-              <div class="budget-ledger-left">
-                <span class="status-dot ${dotCls}"></span>
-                <div style="min-width:0;">
-                  <div class="budget-ledger-name">${escapeHtml(b.concepto)}</div>
-                  <div class="budget-ledger-sub tabular">
-                    Gastado ${escapeHtml(formatMXN(b.gastoReal, { decimals: 0 }))} · Tope ${escapeHtml(formatMXN(b.tope, { decimals: 0 }))}
+        ${visibleBudgetRows.length === 0
+          ? '<div class="empty-state">Sin conceptos programados para esta quincena.</div>'
+          : visibleBudgetRows.map((b) => {
+            const disp = Number(isBudgetQ ? b.disponibleQuincena : b.disponible) || 0;
+            const spent = isBudgetQ ? b.gastoQuincena : b.gastoReal;
+            const cap = isBudgetQ ? b.topeQuincena : b.tope;
+            const pctVal = isBudgetQ ? b.pctQuincena : b.pct;
+            const isOver = disp < -0.01;
+            const isAtLimit = disp >= -0.01 && disp <= 0.01;
+            const isWarn = !isOver && (isAtLimit || pctVal >= 0.85);
+            const dotCls = isOver ? 'danger' : (isWarn ? 'pending' : 'ok');
+            const pillCls = isOver ? 'danger' : (isWarn ? 'warn' : 'ok');
+            let pillText = `Restan ${formatMXN(disp, { decimals: 0 })}`;
+            if (isOver) {
+              pillText = `Exced. +${formatMXN(Math.abs(disp), { decimals: 0 })}`;
+            } else if (isAtLimit) {
+              pillText = 'Al límite';
+            }
+            return `
+              <div class="budget-ledger-row">
+                <div class="budget-ledger-left">
+                  <span class="status-dot ${dotCls}"></span>
+                  <div style="min-width:0;">
+                    <div class="budget-ledger-name">
+                      ${escapeHtml(b.concepto)}
+                      <span class="q-tag">${escapeHtml(formatQuincenaTag(b.quincena))}</span>
+                    </div>
+                    <div class="budget-ledger-sub tabular">
+                      Gastado ${escapeHtml(formatMXN(spent, { decimals: 0 }))} · Tope ${escapeHtml(formatMXN(cap, { decimals: 0 }))}
+                    </div>
                   </div>
                 </div>
+                <span class="budget-rem-pill tabular ${pillCls}">${escapeHtml(pillText)}</span>
               </div>
-              <span class="budget-rem-pill tabular ${pillCls}">${escapeHtml(pillText)}</span>
-            </div>
-          `;
-        }).join('')}
+            `;
+          }).join('')}
       </div>
+
+      ${scopedRows.length > 5 ? `
+        <button type="button" class="expand-btn" id="toggle-all-budget" aria-expanded="${showAllBudget}">
+          <span>${showAllBudget ? 'Ver solo top 5' : `Ver todas las categorías (${scopedRows.length})`}</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+        </button>
+      ` : ''}
     </section>
 
     <!-- ÚLTIMOS MOVIMIENTOS (SOLO LECTURA) -->
@@ -473,6 +548,16 @@ export function renderDashboardView(container, state, uiState, handlers) {
     btn.addEventListener('click', () => {
       handlers.onChangeFixedScope(btn.dataset.fixedScope);
     });
+  });
+
+  container.querySelectorAll('[data-budget-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      handlers.onChangeBudgetScope?.(btn.dataset.budgetScope);
+    });
+  });
+
+  container.querySelector('#toggle-all-budget')?.addEventListener('click', () => {
+    handlers.onToggleAllBudget?.();
   });
 
   container.querySelectorAll('[data-goto]').forEach((btn) => {

@@ -5,7 +5,7 @@ import { formatMXN, formatShortDateES } from './finance-engine.js';
 import { escapeHtml } from './ui-dashboard.js';
 
 export function renderCardsView(container, state) {
-  const { tdc, selectedQuincena } = state;
+  const { tdc, selectedQuincena, vigenteScenario } = state;
   const utilPct = (tdc.utilizacionGlobal * 100).toFixed(1);
 
   const recommended = tdc.cards.filter((c) => c.recommendedNow);
@@ -103,14 +103,15 @@ export function renderCardsView(container, state) {
             <p class="kpi-subline">Pago estimado ${escapeHtml(formatShortDateES(tdc.cobertura.fechaPago))}</p>
           </div>
         </div>
+        ${vigenteScenario ? `<span class="kpi-rank accent">★ ${escapeHtml(vigenteScenario.nombre)}</span>` : ''}
       </div>
       <div class="collapse-list" style="margin-top:0;">
         <div class="mini-row">
-          <span>Nómina estimada + efectivo libre</span>
+          <span>${tdc.cobertura.extrasQuincena > 0 ? 'Nómina + extras escenario + efectivo' : 'Nómina estimada + efectivo libre'}</span>
           <span class="tabular"><strong>${escapeHtml(formatMXN(tdc.cobertura.liquidezProxima))}</strong></span>
         </div>
         <div class="mini-row">
-          <span>(-) Obligaciones fijas al cobrar</span>
+          <span>(-) Obligaciones fijas Qna ${tdc.cobertura.nextQ || 1} al cobrar</span>
           <span class="tabular" style="color:var(--warn);">-${escapeHtml(formatMXN(tdc.cobertura.obligacionesAlCobrar))}</span>
         </div>
         <div class="mini-row">

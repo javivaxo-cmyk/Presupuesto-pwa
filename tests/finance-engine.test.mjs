@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  applyVigenteScenario,
   computeDashboardState,
   computeFixedExpenses,
   computeQuincenaSummary,
@@ -9,6 +10,7 @@ import {
   evaluateScenario,
   getActiveQuincena,
   getQuincenaRange,
+  normalizeScenario,
   parseSubscriptionsFromNote,
   resolveSubscriptionsSchedule,
   shiftQuincena,
@@ -315,4 +317,159 @@ test('computeFixedExpenses divide suscripciones por quincena individual e ignora
   const subOverride = fijosOverride.items.find((i) => i.id === 'suscripcion');
   assert.equal(subOverride.pendienteQuincena, 0);
   assert.equal(subOverride.pendienteMes, 629);
+});
+
+test('evaluateScenario calcula desgloseQuincenas Qna 1 y Qna 2 según asignación por concepto', () => {
+  const scenario = {
+    nombre: 'Con quincenas',
+    nominaQuincenal: 10000,
+    quincenasMes: 2,
+    ingresosExtra: [{ id: 'e1', concepto: 'Bono', monto: 2000, activo: true }],
+    presupuesto: [
+      { id: 'b1', grupo: 'Fijos', concepto: 'Renta', monto: 3200, quincena: 'Q1', activo: true },
+      { id: 'b2', grupo: 'Fijos', concepto: 'Gym', monto: 600, quincena: 'Q2', activo: true },
+      { id: 'b3', grupo: 'Despensa', concepto: 'Despensa', monto: 3000, quincena: 'BOTH', activo: true },
+      { id: 'b4', grupo: 'Discrecional', concepto: 'Inactivo', monto: 1000, quincena: 'Q1', activo: false }
+    ],
+    ahorrosActivos: true,
+    ahorros: [{ id: 's1', nombre: 'Meta', modo: 'fixed', valor: 2000, activo: true }]
+  };
+
+  const res = evaluateScenario(scenario);
+  assert.equal(res.presupuestoTotal, 6800);
+  assert.equal(res.desgloseQuincenas.q1.ingresos, 11000);
+  assert.equal(res.desgloseQuincenas.q2.ingresos, 11000);
+  // Q1: Renta 3200 + Despensa/2 1500 = 4700
+  assert.equal(res.desgloseQuincenas.q1.presupuesto, 4700);
+  // Q2: Gym 600 + Despensa/2 1500 = 2100
+  assert.equal(res.desgloseQuincenas.q2.presupuesto, 2100);
+  assert.equal(res.desgloseQuincenas.q1.presupuesto + res.desgloseQuincenas.q2.presupuesto, res.presupuestoTotal);
+  // Ahorro prorrateado = 1000/qna -> Q1 libre = 11000 - 4700 - 1000 = 5300; Q2 libre = 11000 - 2100 - 1000 = 7900
+  assert.equal(res.desgloseQuincenas.q1.libre, 5300);
+  assert.equal(res.desgloseQuincenas.q2.libre, 7900);
+});
+
+test('applyVigenteScenario y computeDashboardState adaptan toda la app al escenario vigente sin mutar baseData', () => {
+  const baseData = createSyntheticDataset();
+  const escenarioVigente = {
+    id: 'scen_vig_1',
+    nombre: 'Plan Optimizado',
+    nominaQuincenal: 12000,
+    quincenasMes: 2,
+    ingresosExtra: [{ id: 'e1', concepto: 'Freelance', monto: 2000, activo: true }],
+    presupuesto: [
+      { id: 'p1', grupo: 'Fijos', concepto: 'Renta', categoriaTx: 'Renta', monto: 3500, quincena: 'Q2', activo: true },
+      { id: 'p2', grupo: 'Fijos', concepto: 'Préstamo (2 pagos)', categoriaTx: 'Prestamo', monto: 4000, quincena: 'Q1', activo: true },
+      { id: 'p3', grupo: 'Fijos', concepto: 'Gasolina', categoriaTx: 'Gasolina', monto: 2000, quincena: 'BOTH', activo: true },
+      { id: 'p4', grupo: 'Fijos', concepto: 'Seguro auto', categoriaTx: 'Seguro auto', monto: 1200, quincena: 'Q1', activo: true },
+      { id: 'p5', grupo: 'Fijos', concepto: 'Gym', categoriaTx: 'Gym', monto: 600, quincena: 'Q2', activo: false },
+      { id: 'p6', grupo: 'Despensa', concepto: 'Despensa', categoriaTx: 'Despensa', monto: 3000, quincena: 'BOTH', activo: true },
+      { id: 'p7', grupo: 'Discrecional', concepto: 'Social', categoriaTx: 'Social', monto: 1000, quincena: 'Q2', activo: true }
+    ],
+    ahorrosActivos: true,
+    ahorros: [{ id: 'a1', nombre: 'Reserva', modo: 'fixed', valor: 2000, activo: true }]
+  };
+
+  const stateQ1 = computeDashboardState(baseData, getQuincenaRange(2026, 12, 1), {
+    todayISO: '2026-12-10',
+    vigenteScenario: escenarioVigente
+  });
+  const stateQ2 = computeDashboardState(baseData, getQuincenaRange(2026, 12, 2), {
+    todayISO: '2026-12-20',
+    vigenteScenario: escenarioVigente
+  });
+
+  // Base no mutada
+  assert.equal(baseData.reglas.topeMensual, 18500);
+  assert.equal(baseData.presupuesto.length, 2);
+
+  // Metadatos vigente
+  assert.equal(stateQ1.vigenteScenario.nombre, 'Plan Optimizado');
+
+  // Cobertura TDC: nómina 12000 + extras/2 1000 = 13000
+  assert.equal(stateQ1.tdc.cobertura.liquidezProxima, 13000);
+  // Al cobrar Q1 (payday = q2Start -> nextQ = 2), toca Renta (Q2 = 3500) y no Préstamo (Q1 = 0)
+  assert.equal(stateQ1.tdc.cobertura.obligacionesAlCobrar, 3500);
+  // Al cobrar Q2 (payday = q2End -> nextQ = 1), toca Préstamo (Q1 = 4000) y no Renta (Q2 = 0)
+  assert.equal(stateQ2.tdc.cobertura.obligacionesAlCobrar, 4000);
+
+  // Tope quincenal adaptado al escenario: Q1 = 4000 + 1000 + 1200 + 1500 = 7700; Q2 = 3500 + 1000 + 1500 + 1000 = 7000
+  assert.equal(stateQ1.quincena.topeQuincenalReferencia, 7700);
+  assert.equal(stateQ2.quincena.topeQuincenalReferencia, 7000);
+
+  // Fijos incluyen nuevo concepto "Seguro auto" y excluyen "Gym" inactivo
+  assert.ok(stateQ1.fijos.items.some((it) => it.nombre === 'Seguro auto' && it.pendienteQuincena === 1200));
+  assert.ok(!stateQ1.fijos.items.some((it) => it.nombre === 'Gym'));
+
+  // Presupuesto mensual y por quincena adaptado (Gym inactivo excluido)
+  assert.equal(stateQ1.presupuesto.totalTopeMes, 14700);
+  assert.equal(stateQ1.presupuesto.totalTopeQ1, 7700);
+  assert.equal(stateQ1.presupuesto.totalTopeQ2, 7000);
+  assert.equal(stateQ1.presupuesto.totalTopeQuincena, 7700);
+  assert.equal(stateQ2.presupuesto.totalTopeQuincena, 7000);
+});
+
+test('Modo LifeOS base respeta budgetSchedule por concepto para Qna 1 y Qna 2', () => {
+  const data = {
+    reglas: {
+      topeMensual: 10000,
+      rentaQ1: 3000,
+      prestamoQuincena: 1000,
+      gasolina: 2000,
+      gym: 500,
+      telefonia: 200,
+      suscripcion: 300,
+      extraPrestamo: 0
+    },
+    tarjetas: [],
+    presupuesto: [
+      { grupo: 'Fijos', concepto: 'Renta', categoriaTx: 'Renta', tope: 3000 },
+      { grupo: 'Fijos', concepto: 'Préstamo (2 pagos)', categoriaTx: 'Prestamo', tope: 2000 },
+      { grupo: 'Fijos', concepto: 'Gasolina', categoriaTx: 'Gasolina', tope: 2000 },
+      { grupo: 'Discrecional', concepto: 'Social', categoriaTx: 'Social', tope: 3000 }
+    ],
+    transacciones: []
+  };
+
+  const stateQ1 = computeDashboardState(data, getQuincenaRange(2026, 12, 1), {
+    budgetSchedule: {
+      renta: 'Q2',
+      social: 'Q1'
+    }
+  });
+
+  // Q1: Préstamo/2 (1000) + Gasolina/2 (1000) + Social (3000) = 5000
+  assert.equal(stateQ1.quincena.topeQuincenalReferencia, 5000);
+  const rentaRow = stateQ1.presupuesto.rows.find((r) => r.concepto === 'Renta');
+  const socialRow = stateQ1.presupuesto.rows.find((r) => r.concepto === 'Social');
+  assert.equal(rentaRow.quincena, 'Q2');
+  assert.equal(rentaRow.topeQuincena, 0);
+  assert.equal(socialRow.quincena, 'Q1');
+  assert.equal(socialRow.topeQuincena, 3000);
+
+  const rentaFijo = stateQ1.fijos.items.find((i) => i.id === 'renta');
+  assert.equal(rentaFijo.cadencia, 'Q2');
+  assert.equal(rentaFijo.pendienteQuincena, 0);
+  assert.equal(rentaFijo.pendienteMes, 3000);
+});
+
+test('normalizeScenario migra escenarios antiguos sin quincena ni categoriaTx', () => {
+  const legacy = {
+    id: 'legacy_1',
+    nombre: 'Anterior',
+    nominaQuincenal: 9500,
+    quincenasMes: 2,
+    presupuesto: [
+      { id: '1', grupo: 'Fijos', concepto: 'Renta', monto: 3200, activo: true },
+      { id: '2', grupo: 'Fijos', concepto: 'Gym', monto: 550, activo: true },
+      { id: '3', grupo: 'Discrecional', concepto: 'Social', monto: 900, activo: true }
+    ]
+  };
+  const migrated = normalizeScenario(legacy);
+  assert.equal(migrated.presupuesto[0].quincena, 'Q1');
+  assert.equal(migrated.presupuesto[0].categoriaTx, 'Renta');
+  assert.equal(migrated.presupuesto[1].quincena, 'Q2');
+  assert.equal(migrated.presupuesto[1].categoriaTx, 'Gym');
+  assert.equal(migrated.presupuesto[2].quincena, 'BOTH');
+  assert.equal(migrated.presupuesto[2].categoriaTx, 'Social');
 });

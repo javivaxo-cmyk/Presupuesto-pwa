@@ -3,13 +3,19 @@
  */
 import {
   DEFAULT_FIXED_SCHEDULE,
+  applyVigenteScenario,
   computeDashboardState,
   formatMXN,
   formatQuincenaLabel,
   getActiveQuincena,
   getMexicoTodayISO,
+  makeConceptKey,
+  normalizeQuincenaMode,
+  normalizeText,
+  resolveConceptQuincena,
   resolveSubscriptionsSchedule,
-  shiftQuincena
+  shiftQuincena,
+  toNumber
 } from './finance-engine.js';
 import { createDemoPayload } from './demo-data.js';
 import { fetchLifeOSData } from './api.js';
@@ -42,6 +48,8 @@ const appState = {
   scenariosState: null,
   ui: {
     fixedScope: 'quincena',
+    budgetScope: 'mes',
+    showAllBudget: false,
     showTdcDetail: false,
     showFixedDetail: true,
     scenarioPeriod: 'mensual',
@@ -50,6 +58,12 @@ const appState = {
     txAccount: 'ALL'
   }
 };
+
+function getVigenteScenario() {
+  const vId = appState.scenariosState?.vigenteId;
+  if (!vId || !Array.isArray(appState.scenariosState?.list)) return null;
+  return appState.scenariosState.list.find((s) => s.id === vId) || null;
+}
 
 const dom = {
   viewRoot: document.getElementById('view-root'),
@@ -117,7 +131,9 @@ function renderActiveView(opts = {}) {
   const computed = computeDashboardState(appState.data, appState.selectedQuincena, {
     todayISO: getMexicoTodayISO(),
     fixedSchedule: appState.prefs.fixedSchedule,
-    subscriptionSchedule: appState.prefs.subscriptionSchedule
+    budgetSchedule: appState.prefs.budgetSchedule,
+    subscriptionSchedule: appState.prefs.subscriptionSchedule,
+    vigenteScenario: getVigenteScenario()
   });
 
   if (appState.tab === 'inicio') {
@@ -138,6 +154,14 @@ function renderActiveView(opts = {}) {
         appState.ui.fixedScope = scope;
         renderActiveView();
       },
+      onChangeBudgetScope: (scope) => {
+        appState.ui.budgetScope = scope;
+        renderActiveView();
+      },
+      onToggleAllBudget: () => {
+        appState.ui.showAllBudget = !appState.ui.showAllBudget;
+        renderActiveView();
+      },
       onNavigate: (tab) => switchTab(tab),
       onOpenSettings: openSettings
     });
@@ -147,6 +171,7 @@ function renderActiveView(opts = {}) {
     renderScenariosView(dom.viewRoot, {
       scenariosState: appState.scenariosState,
       liveData: appState.data,
+      prefs: appState.prefs,
       uiState: appState.ui,
       onSaveScenarios: (nextState) => {
         appState.scenariosState = saveScenariosState(nextState);
@@ -206,19 +231,52 @@ async function syncFromDrive({ silent = false } = {}) {
 function renderSettingsBody() {
   const cfg = appState.config;
   const prefs = appState.prefs;
+  const vigente = getVigenteScenario();
+  const effectiveData = vigente ? applyVigenteScenario(appState.data, vigente) : appState.data;
 
-  const { subscriptions } = resolveSubscriptionsSchedule(appState.data, prefs.subscriptionSchedule);
+  const { subscriptions } = resolveSubscriptionsSchedule(effectiveData, prefs.subscriptionSchedule);
 
-  const fixedLabels = [
-    ['renta', 'Renta'],
-    ['gasolina', 'Gasolina'],
-    ...(subscriptions.length === 0 ? [['suscripcion', 'Suscripciones']] : []),
-    ['gym', 'Gym'],
-    ['telefonia', 'Telefonía'],
-    ['extraPrestamo', 'Extra al préstamo']
-  ];
+  const budgetRows = vigente
+    ? vigente.presupuesto.filter((it) => it && it.activo !== false)
+    : (appState.data?.presupuesto || []).filter((it) => it && it.concepto);
+
+  const legacyFixedMap = {
+    renta: 'renta',
+    prestamo: 'prestamo',
+    'prestamo (2 pagos)': 'prestamo',
+    'prestamo quincenal': 'prestamo',
+    gasolina: 'gasolina',
+    suscripcion: 'suscripcion',
+    suscripciones: 'suscripcion',
+    gym: 'gym',
+    telefonia: 'telefonia',
+    'extra prestamo': 'extraPrestamo',
+    'extra al prestamo': 'extraPrestamo'
+  };
+
+  const suscripcionRow = budgetRows.find(
+    (it) => normalizeText(it.categoriaTx || it.concepto) === 'suscripcion' || normalizeText(it.concepto).startsWith('suscrip')
+  );
+  const suscripcionMode = suscripcionRow
+    ? resolveConceptQuincena(suscripcionRow, prefs.budgetSchedule, prefs.fixedSchedule)
+    : 'BOTH';
 
   dom.settingsBody.innerHTML = `
+    <section class="settings-section">
+      <h3>Escenario vigente en la app</h3>
+      <p class="help-text">
+        Elige un escenario para adaptar el presupuesto, cobertura de TDC y cálculos en toda la aplicación, o usa tu hoja LifeOS base.
+      </p>
+      <div class="field-group" style="margin-top:0;">
+        <select id="cfg-vigente-scenario" class="input input-sm">
+          <option value="" ${!vigente ? 'selected' : ''}>Presupuesto base LifeOS (hoja Drive / Demo)</option>
+          ${(appState.scenariosState?.list || []).map((s) => `
+            <option value="${escapeHtml(s.id)}" ${vigente?.id === s.id ? 'selected' : ''}>★ ${escapeHtml(s.nombre)}</option>
+          `).join('')}
+        </select>
+      </div>
+    </section>
+
     <section class="settings-section">
       <h3>Conexión a Google Drive (LifeOS)</h3>
       <p class="help-text">
@@ -256,26 +314,34 @@ function renderSettingsBody() {
     </section>
 
     <section class="settings-section">
-      <h3>Calendario de gastos fijos por quincena</h3>
+      <h3>Calendario del presupuesto por quincena</h3>
       <p class="help-text">
-        Define en qué quincena reservas cada gasto fijo. En Q2 se incluye todo lo pendiente del mes.
+        Define si cada concepto del presupuesto ${vigente ? `del escenario "${escapeHtml(vigente.nombre)}"` : 'base'} se paga en Qna 1, Qna 2 o ambas (50/50).
       </p>
-      ${fixedLabels.map(([id, label]) => {
-        const val = prefs.fixedSchedule[id] || DEFAULT_FIXED_SCHEDULE[id] || 'BOTH';
-        return `
-          <div class="sched-row">
-            <span>${escapeHtml(label)}</span>
-            <select class="input input-sm" style="width:155px;" data-sched-id="${id}">
-              <option value="Q1" ${val === 'Q1' ? 'selected' : ''}>1ra quincena</option>
-              <option value="Q2" ${val === 'Q2' ? 'selected' : ''}>2da quincena</option>
-              <option value="BOTH" ${val === 'BOTH' ? 'selected' : ''}>Ambas (50/50)</option>
-            </select>
-          </div>
-        `;
-      }).join('')}
+      ${budgetRows.length === 0
+        ? '<p class="help-text">No hay conceptos activos en el presupuesto.</p>'
+        : budgetRows.map((item, idx) => {
+          const val = vigente
+            ? normalizeQuincenaMode(item.quincena, resolveConceptQuincena(item))
+            : resolveConceptQuincena(item, prefs.budgetSchedule, prefs.fixedSchedule);
+          const amt = vigente ? toNumber(item.monto) : toNumber(item.tope);
+          return `
+            <div class="sched-row">
+              <span style="min-width:0;">
+                ${escapeHtml(item.concepto)}
+                <small style="color:var(--text-muted);">(${escapeHtml(formatMXN(amt, { decimals: 0 }))})</small>
+              </span>
+              <select class="input input-sm" style="width:155px;flex-shrink:0;" data-budget-sched-idx="${idx}">
+                <option value="Q1" ${val === 'Q1' ? 'selected' : ''}>1ra quincena (Qna 1)</option>
+                <option value="Q2" ${val === 'Q2' ? 'selected' : ''}>2da quincena (Qna 2)</option>
+                <option value="BOTH" ${val === 'BOTH' ? 'selected' : ''}>Ambas (50/50)</option>
+              </select>
+            </div>
+          `;
+        }).join('')}
     </section>
 
-    ${subscriptions.length > 0 ? `
+    ${subscriptions.length > 0 && suscripcionMode === 'BOTH' ? `
       <section class="settings-section">
         <h3>Suscripciones por quincena</h3>
         <p class="help-text">
@@ -291,15 +357,25 @@ function renderSettingsBody() {
           </div>
         `).join('')}
       </section>
-    ` : `
+    ` : (subscriptions.length === 0 ? `
       <section class="settings-section">
         <h3>Suscripciones por quincena</h3>
         <p class="help-text">
           Si conectaste tu hoja LifeOS y no ves cada suscripción por separado, actualiza tu Apps Script con el último <code>apps-script/Code.gs</code> y publica una <strong>Nueva versión</strong> (para incluir las notas de Presupuesto).
         </p>
       </section>
-    `}
+    ` : '')}
   `;
+
+  dom.settingsBody.querySelector('#cfg-vigente-scenario')?.addEventListener('change', (e) => {
+    const nextId = e.target.value || null;
+    appState.scenariosState.vigenteId = nextId;
+    appState.scenariosState = saveScenariosState(appState.scenariosState);
+    const chosen = getVigenteScenario();
+    showToast(chosen ? `"${chosen.nombre}" ahora es tu escenario vigente` : 'Se restauró el presupuesto base de LifeOS');
+    renderSettingsBody();
+    renderActiveView();
+  });
 
   dom.settingsBody.querySelector('#btn-cfg-save')?.addEventListener('click', async () => {
     const url = dom.settingsBody.querySelector('#cfg-url').value.trim();
@@ -348,10 +424,29 @@ function renderSettingsBody() {
     });
   });
 
-  dom.settingsBody.querySelectorAll('[data-sched-id]').forEach((sel) => {
+  dom.settingsBody.querySelectorAll('[data-budget-sched-idx]').forEach((sel) => {
     sel.addEventListener('change', () => {
-      appState.prefs.fixedSchedule[sel.dataset.schedId] = sel.value;
-      savePrefs(appState.prefs);
+      const idx = Number(sel.dataset.budgetSchedIdx);
+      const item = budgetRows[idx];
+      if (!item) return;
+      const qVal = normalizeQuincenaMode(sel.value);
+
+      if (vigente) {
+        item.quincena = qVal;
+        appState.scenariosState = saveScenariosState(appState.scenariosState);
+      } else {
+        appState.prefs.budgetSchedule = appState.prefs.budgetSchedule || {};
+        const key = makeConceptKey(item);
+        if (key) appState.prefs.budgetSchedule[key] = qVal;
+        const normCat = normalizeText(item.categoriaTx || item.concepto);
+        const normConc = normalizeText(item.concepto);
+        const legacyId = legacyFixedMap[normCat] || legacyFixedMap[normConc];
+        if (legacyId) {
+          appState.prefs.fixedSchedule[legacyId] = qVal;
+        }
+        savePrefs(appState.prefs);
+      }
+      renderSettingsBody();
       renderActiveView();
     });
   });
@@ -427,7 +522,7 @@ function bootstrap() {
     appState.data = createDemoPayload(getMexicoTodayISO());
   }
 
-  appState.scenariosState = loadScenariosState(appState.data);
+  appState.scenariosState = loadScenariosState(appState.data, appState.prefs);
 
   // Navegación de pestañas
   document.querySelectorAll('.tab-btn').forEach((btn) => {

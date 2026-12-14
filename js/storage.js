@@ -2,7 +2,7 @@
  * Persistencia local (localStorage) para configuración, caché de datos LifeOS,
  * preferencias de fijos y escenarios guardados.
  */
-import { DEFAULT_FIXED_SCHEDULE, buildScenarioFromLifeOS } from './finance-engine.js';
+import { DEFAULT_FIXED_SCHEDULE, buildScenarioFromLifeOS, normalizeScenario } from './finance-engine.js';
 
 const KEYS = {
   CONFIG: 'lifeos_finanzas_config_v1',
@@ -71,6 +71,9 @@ export function loadPrefs() {
         ...DEFAULT_FIXED_SCHEDULE,
         ...(parsed.fixedSchedule || {})
       },
+      budgetSchedule: parsed.budgetSchedule && typeof parsed.budgetSchedule === 'object'
+        ? parsed.budgetSchedule
+        : {},
       subscriptionSchedule: parsed.subscriptionSchedule && typeof parsed.subscriptionSchedule === 'object'
         ? parsed.subscriptionSchedule
         : {}
@@ -79,6 +82,7 @@ export function loadPrefs() {
     return {
       theme: 'dark',
       fixedSchedule: { ...DEFAULT_FIXED_SCHEDULE },
+      budgetSchedule: {},
       subscriptionSchedule: {}
     };
   }
@@ -89,23 +93,33 @@ export function savePrefs(prefs) {
   return prefs;
 }
 
-export function loadScenariosState(fallbackData) {
+export function loadScenariosState(fallbackData, prefs = {}) {
   try {
     const raw = localStorage.getItem(KEYS.SCENARIOS);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.list) && parsed.list.length > 0) {
-        return {
-          activeId: parsed.activeId || parsed.list[0].id,
-          list: parsed.list
-        };
+        const list = parsed.list
+          .map((s) => normalizeScenario(s, fallbackData))
+          .filter(Boolean);
+        if (list.length > 0) {
+          const activeId = list.some((s) => s.id === parsed.activeId) ? parsed.activeId : list[0].id;
+          const vigenteId = parsed.vigenteId && list.some((s) => s.id === parsed.vigenteId)
+            ? parsed.vigenteId
+            : null;
+          return {
+            activeId,
+            vigenteId,
+            list
+          };
+        }
       }
     }
   } catch {
     // Usar escenario base si falla el parseo
   }
-  const initial = buildScenarioFromLifeOS(fallbackData, 'Escenario Base');
-  const state = { activeId: initial.id, list: [initial] };
+  const initial = buildScenarioFromLifeOS(fallbackData, 'Escenario Base', prefs);
+  const state = { activeId: initial.id, vigenteId: null, list: [initial] };
   saveScenariosState(state);
   return state;
 }

@@ -11,6 +11,9 @@ import {
   buildScenarioFromLifeOS,
   evaluateScenario,
   formatMXN,
+  normalizeQuincenaMode,
+  normalizeText,
+  resolveConceptQuincena,
   toNumber
 } from './finance-engine.js';
 import { escapeHtml } from './ui-dashboard.js';
@@ -26,8 +29,10 @@ const TRASH_SVG = `
 </svg>`;
 
 export function renderScenariosView(container, ctx) {
-  const { scenariosState, liveData, uiState, onSaveScenarios, onShowToast } = ctx;
-  const viewPeriod = uiState.scenarioPeriod === 'quincenal' ? 'quincenal' : 'mensual';
+  const { scenariosState, liveData, prefs, uiState, onSaveScenarios, onShowToast } = ctx;
+  const viewPeriod = ['mensual', 'q1', 'q2'].includes(uiState.scenarioPeriod)
+    ? uiState.scenarioPeriod
+    : 'mensual';
 
   const getActive = () =>
     scenariosState.list.find((s) => s.id === scenariosState.activeId) || scenariosState.list[0];
@@ -42,50 +47,77 @@ export function renderScenariosView(container, ctx) {
   const refreshLiveMetrics = () => {
     const scen = getActive();
     const res = evaluateScenario(scen, liveMonthlyTotal);
-    const isQ = viewPeriod === 'quincenal';
+    const isQ1 = viewPeriod === 'q1';
+    const isQ2 = viewPeriod === 'q2';
 
-    const presShown = isQ ? res.porQuincena.presupuesto : res.presupuestoTotal;
-    const ingShown = isQ ? res.porQuincena.ingresos : res.ingresosTotales;
-    const savShown = isQ ? res.porQuincena.ahorro : res.ahorroTotal;
-    const freeShown = isQ ? res.porQuincena.libre : res.balanceLibre;
+    const slice = isQ1
+      ? res.desgloseQuincenas.q1
+      : (isQ2 ? res.desgloseQuincenas.q2 : null);
 
+    const presShown = slice ? slice.presupuesto : res.presupuestoTotal;
+    const ingShown = slice ? slice.ingresos : res.ingresosTotales;
+    const savShown = slice ? slice.ahorro : res.ahorroTotal;
+    const freeShown = slice ? slice.libre : res.balanceLibre;
+
+    const elHeroLbl = container.querySelector('#scen-hero-label');
     const elPres = container.querySelector('#scen-hero-presupuesto');
     const elIng = container.querySelector('#scen-kpi-ingresos');
     const elSav = container.querySelector('#scen-kpi-ahorro');
     const elFree = container.querySelector('#scen-kpi-libre');
     const elStatus = container.querySelector('#scen-status-badge');
     const elDelta = container.querySelector('#scen-delta-text');
+    const elSplit = container.querySelector('#scen-q-split-line');
     const elNominaTotal = container.querySelector('#scen-nomina-total');
 
+    if (elHeroLbl) {
+      elHeroLbl.textContent = isQ1
+        ? 'Presupuesto Qna 1 del escenario'
+        : (isQ2 ? 'Presupuesto Qna 2 del escenario' : 'Presupuesto total del escenario');
+    }
     if (elPres) elPres.textContent = formatMXN(presShown);
     if (elIng) elIng.textContent = formatMXN(ingShown);
     if (elSav) elSav.textContent = formatMXN(savShown);
     if (elFree) {
       elFree.textContent = formatMXN(freeShown);
-      elFree.style.color = res.estado === 'deficit' ? 'var(--danger)' : (res.estado === 'tight' ? 'var(--warn)' : 'var(--accent-bright)');
+      const isSliceDeficit = freeShown < -0.01;
+      elFree.style.color = (isSliceDeficit || res.estado === 'deficit')
+        ? 'var(--danger)'
+        : (res.estado === 'tight' ? 'var(--warn)' : 'var(--accent-bright)');
     }
     if (elNominaTotal) {
       elNominaTotal.textContent = `${formatMXN(res.nominaTotal)} / mes`;
     }
     if (elStatus) {
-      elStatus.className = `kpi-rank ${res.estado === 'deficit' ? 'danger' : (res.estado === 'tight' ? 'warn' : 'accent')}`;
-      elStatus.textContent = res.estado === 'deficit'
+      const sliceEstado = freeShown < -0.01
+        ? 'deficit'
+        : (ingShown > 0 && freeShown / ingShown < 0.05 ? 'tight' : 'healthy');
+      const activeEstado = slice ? sliceEstado : res.estado;
+      elStatus.className = `kpi-rank ${activeEstado === 'deficit' ? 'danger' : (activeEstado === 'tight' ? 'warn' : 'accent')}`;
+      elStatus.textContent = activeEstado === 'deficit'
         ? 'Déficit'
-        : (res.estado === 'tight' ? 'Ajustado' : 'Saludable');
+        : (activeEstado === 'tight' ? 'Ajustado' : 'Saludable');
     }
     if (elDelta) {
-      if (liveMonthlyTotal > 0) {
+      if (liveMonthlyTotal > 0 && !slice) {
         elDelta.textContent = `Vs LifeOS actual (${formatMXN(liveMonthlyTotal, { decimals: 0 })}): ${formatMXN(res.deltaVsLifeOS, { showPlus: true, decimals: 0 })}/mes`;
+      } else if (slice) {
+        elDelta.textContent = `Mes completo: ${formatMXN(res.presupuestoTotal, { decimals: 0 })}`;
       } else {
-        elDelta.textContent = isQ ? 'Vista prorrateada por quincena' : 'Total mensual del escenario';
+        elDelta.textContent = 'Total mensual del escenario';
       }
+    }
+    if (elSplit) {
+      const q1P = formatMXN(res.desgloseQuincenas.q1.presupuesto, { decimals: 0 });
+      const q2P = formatMXN(res.desgloseQuincenas.q2.presupuesto, { decimals: 0 });
+      elSplit.textContent = `Qna 1: ${q1P} · Qna 2: ${q2P}`;
     }
 
     // Barra apilada
-    const denom = Math.max(res.ingresosTotales, res.totalComprometido, 1);
-    const pctBudget = Math.min(100, (res.presupuestoTotal / denom) * 100);
-    const pctSave = Math.min(100 - pctBudget, (res.ahorroTotal / denom) * 100);
-    const pctDeficit = res.balanceLibre < 0 ? Math.min(100, (Math.abs(res.balanceLibre) / denom) * 100) : 0;
+    const committedShown = presShown + savShown;
+    const denom = Math.max(ingShown, committedShown, 1);
+    const pctBudget = Math.min(100, (presShown / denom) * 100);
+    const pctSave = Math.min(100 - pctBudget, (savShown / denom) * 100);
+    const pctDeficit = freeShown < 0 ? Math.min(100, (Math.abs(freeShown) / denom) * 100) : 0;
 
     const segB = container.querySelector('#seg-bar-budget');
     const segS = container.querySelector('#seg-bar-save');
@@ -109,6 +141,7 @@ export function renderScenariosView(container, ctx) {
   const fullRender = () => {
     const scen = getActive();
     const res = evaluateScenario(scen, liveMonthlyTotal);
+    const isVigente = scenariosState.vigenteId === scen.id;
 
     // Agrupar conceptos del presupuesto
     const grouped = {};
@@ -137,7 +170,7 @@ export function renderScenariosView(container, ctx) {
               </svg>
             </span>
             <div>
-              <p class="kpi-label">Presupuesto total del escenario</p>
+              <p class="kpi-label" id="scen-hero-label">Presupuesto total del escenario</p>
               <p class="kpi-subline" id="scen-delta-text"></p>
             </div>
           </div>
@@ -145,12 +178,14 @@ export function renderScenariosView(container, ctx) {
             <span class="kpi-rank" id="scen-status-badge">Saludable</span>
             <div class="seg-control">
               <button type="button" class="seg-btn ${viewPeriod === 'mensual' ? 'active' : ''}" data-scen-period="mensual">Mes</button>
-              <button type="button" class="seg-btn ${viewPeriod === 'quincenal' ? 'active' : ''}" data-scen-period="quincenal">Quincena</button>
+              <button type="button" class="seg-btn ${viewPeriod === 'q1' ? 'active' : ''}" data-scen-period="q1">Qna 1</button>
+              <button type="button" class="seg-btn ${viewPeriod === 'q2' ? 'active' : ''}" data-scen-period="q2">Qna 2</button>
             </div>
           </div>
         </div>
 
         <div class="hero-amount-lg tabular" id="scen-hero-presupuesto">${escapeHtml(formatMXN(res.presupuestoTotal))}</div>
+        <div class="scen-q-split tabular" id="scen-q-split-line"></div>
 
         <div class="chip-row">
           <div class="stat-chip">
@@ -181,15 +216,27 @@ export function renderScenariosView(container, ctx) {
 
       <!-- SELECTOR Y GESTIÓN DE ESCENARIOS -->
       <div class="scen-tabs">
-        ${scenariosState.list.map((s) => `
-          <button type="button" class="scen-pill ${s.id === scen.id ? 'active' : ''}" data-select-scen="${escapeHtml(s.id)}">
-            ${escapeHtml(s.nombre)}
-          </button>
-        `).join('')}
+        ${scenariosState.list.map((s) => {
+          const sVigente = s.id === scenariosState.vigenteId;
+          return `
+            <button type="button" class="scen-pill ${s.id === scen.id ? 'active' : ''} ${sVigente ? 'is-vigente' : ''}" data-select-scen="${escapeHtml(s.id)}">
+              ${sVigente ? '<span class="vigente-star" title="Escenario vigente">★</span>' : ''}${escapeHtml(s.nombre)}
+            </button>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="vigente-control-row">
+        ${isVigente ? `
+          <span class="kpi-rank accent vigente-pill">★ Vigente en toda la app</span>
+          <button type="button" class="btn-pill" id="btn-scen-clear-vigente">Usar LifeOS base</button>
+        ` : `
+          <button type="button" class="btn-pill primary" id="btn-scen-set-vigente">★ Definir como vigente</button>
+        `}
       </div>
 
       <div class="action-strip">
-        <button type="button" class="btn-pill primary" id="btn-scen-new">+ Nuevo</button>
+        <button type="button" class="btn-pill" id="btn-scen-new">+ Nuevo</button>
         <button type="button" class="btn-pill" id="btn-scen-dup">Duplicar</button>
         <button type="button" class="btn-pill" id="btn-scen-import">Importar LifeOS</button>
         ${scenariosState.list.length > 1
@@ -289,14 +336,27 @@ export function renderScenariosView(container, ctx) {
               <span class="tabular" data-group-subtotal="${escapeHtml(grp)}">$0.00</span>
             </div>
             <div class="collapse-list" style="margin-top:0;">
-              ${items.map((it) => `
-                <div class="edit-row" data-budget-id="${escapeHtml(it.id)}">
-                  <button type="button" class="switch-btn ${it.activo !== false ? 'on' : ''}" data-toggle-budget="${escapeHtml(it.id)}" aria-label="Activar o quitar del presupuesto"></button>
-                  <input class="input input-sm" type="text" data-budget-name="${escapeHtml(it.id)}" value="${escapeHtml(it.concepto)}" placeholder="Concepto" />
-                  <input class="input input-sm tabular" type="number" inputmode="decimal" min="0" step="10" data-budget-amt="${escapeHtml(it.id)}" value="${toNumber(it.monto)}" />
-                  <button type="button" class="del-btn" data-del-budget="${escapeHtml(it.id)}" aria-label="Eliminar concepto">${TRASH_SVG}</button>
-                </div>
-              `).join('')}
+              ${items.map((it) => {
+                const qVal = normalizeQuincenaMode(it.quincena, resolveConceptQuincena(it));
+                return `
+                  <div class="edit-row budget-row" data-budget-id="${escapeHtml(it.id)}">
+                    <div class="budget-row-main">
+                      <button type="button" class="switch-btn ${it.activo !== false ? 'on' : ''}" data-toggle-budget="${escapeHtml(it.id)}" aria-label="Activar o quitar del presupuesto"></button>
+                      <input class="input input-sm" type="text" data-budget-name="${escapeHtml(it.id)}" value="${escapeHtml(it.concepto)}" placeholder="Concepto" />
+                      <input class="input input-sm tabular" type="number" inputmode="decimal" min="0" step="10" data-budget-amt="${escapeHtml(it.id)}" value="${toNumber(it.monto)}" />
+                      <button type="button" class="del-btn" data-del-budget="${escapeHtml(it.id)}" aria-label="Eliminar concepto">${TRASH_SVG}</button>
+                    </div>
+                    <div class="budget-row-qbar">
+                      <span class="budget-row-qlbl">Pago en:</span>
+                      <div class="q-seg" role="group" aria-label="Quincena de pago para ${escapeHtml(it.concepto)}">
+                        <button type="button" class="q-seg-btn ${qVal === 'Q1' ? 'active' : ''}" data-budget-q="${escapeHtml(it.id)}" data-q-val="Q1">Qna 1</button>
+                        <button type="button" class="q-seg-btn ${qVal === 'Q2' ? 'active' : ''}" data-budget-q="${escapeHtml(it.id)}" data-q-val="Q2">Qna 2</button>
+                        <button type="button" class="q-seg-btn ${qVal === 'BOTH' ? 'active' : ''}" data-budget-q="${escapeHtml(it.id)}" data-q-val="BOTH">Ambas</button>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
             </div>
           `;
         }).join('')}
@@ -307,9 +367,14 @@ export function renderScenariosView(container, ctx) {
             <input class="input input-sm" id="new-budget-name" type="text" placeholder="Ej. Viajes, Mascota..." required />
             <input class="input input-sm tabular" id="new-budget-amt" type="number" inputmode="decimal" min="0" step="10" placeholder="Monto $" required />
           </div>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <select class="input input-sm" id="new-budget-group" style="flex:1;">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <select class="input input-sm" id="new-budget-group" style="flex:1;min-width:120px;">
               ${PRESUPUESTO_GRUPOS.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('')}
+            </select>
+            <select class="input input-sm" id="new-budget-q" style="flex:1;min-width:130px;">
+              <option value="Q1">Pago: Qna 1</option>
+              <option value="Q2">Pago: Qna 2</option>
+              <option value="BOTH" selected>Pago: Ambas (50/50)</option>
             </select>
             <button type="submit" class="btn-pill primary">Agregar</button>
           </div>
@@ -367,7 +432,7 @@ export function renderScenariosView(container, ctx) {
   const bindEvents = () => {
     const scen = getActive();
 
-    // Toggle Mes / Quincena en resumen
+    // Toggle Mes / Qna 1 / Qna 2 en resumen
     container.querySelectorAll('[data-scen-period]').forEach((btn) => {
       btn.addEventListener('click', () => {
         uiState.scenarioPeriod = btn.dataset.scenPeriod;
@@ -384,12 +449,31 @@ export function renderScenariosView(container, ctx) {
       });
     });
 
+    // Definir o quitar escenario vigente
+    container.querySelector('#btn-scen-set-vigente')?.addEventListener('click', () => {
+      scenariosState.vigenteId = scen.id;
+      persist();
+      onShowToast(`"${scen.nombre}" ahora es tu escenario vigente`);
+      fullRender();
+    });
+
+    container.querySelector('#btn-scen-clear-vigente')?.addEventListener('click', () => {
+      scenariosState.vigenteId = null;
+      persist();
+      onShowToast('Se restauró el presupuesto base de LifeOS');
+      fullRender();
+    });
+
     // Gestión de escenarios
     container.querySelector('#btn-scen-new')?.addEventListener('click', () => {
-      const fresh = buildScenarioFromLifeOS({ reglas: liveData?.reglas || {}, presupuesto: [] }, `Escenario ${scenariosState.list.length + 1}`);
+      const fresh = buildScenarioFromLifeOS(
+        { reglas: liveData?.reglas || {}, presupuesto: [] },
+        `Escenario ${scenariosState.list.length + 1}`,
+        prefs
+      );
       fresh.presupuesto = [
-        { id: `b_${Date.now()}_1`, grupo: 'Fijos', concepto: 'Renta', monto: 3000, activo: true },
-        { id: `b_${Date.now()}_2`, grupo: 'Despensa', concepto: 'Despensa', monto: 3500, activo: true }
+        { id: `b_${Date.now()}_1`, grupo: 'Fijos', concepto: 'Renta', categoriaTx: 'Renta', monto: 3000, quincena: 'Q1', activo: true, notas: '' },
+        { id: `b_${Date.now()}_2`, grupo: 'Despensa', concepto: 'Despensa', categoriaTx: 'Despensa', monto: 3500, quincena: 'BOTH', activo: true, notas: '' }
       ];
       scenariosState.list.push(fresh);
       scenariosState.activeId = fresh.id;
@@ -408,7 +492,11 @@ export function renderScenariosView(container, ctx) {
     });
 
     container.querySelector('#btn-scen-import')?.addEventListener('click', () => {
-      const imported = buildScenarioFromLifeOS(liveData, `LifeOS ${new Date().toLocaleDateString('es-MX', { day: '2-digit', month: 'short' })}`);
+      const imported = buildScenarioFromLifeOS(
+        liveData,
+        `LifeOS ${new Date().toLocaleDateString('es-MX', { day: '2-digit', month: 'short' })}`,
+        prefs
+      );
       scenariosState.list.push(imported);
       scenariosState.activeId = imported.id;
       persist();
@@ -418,8 +506,13 @@ export function renderScenariosView(container, ctx) {
 
     container.querySelector('#btn-scen-del')?.addEventListener('click', () => {
       if (scenariosState.list.length <= 1) return;
+      const wasVigente = scenariosState.vigenteId === scen.id;
       scenariosState.list = scenariosState.list.filter((s) => s.id !== scen.id);
       scenariosState.activeId = scenariosState.list[0].id;
+      if (wasVigente) {
+        scenariosState.vigenteId = null;
+        onShowToast('Escenario eliminado. Se volvió al presupuesto base de LifeOS');
+      }
       persist();
       fullRender();
     });
@@ -428,7 +521,10 @@ export function renderScenariosView(container, ctx) {
     container.querySelector('#input-scen-name')?.addEventListener('input', (e) => {
       scen.nombre = e.target.value;
       const pill = container.querySelector(`[data-select-scen="${scen.id}"]`);
-      if (pill) pill.textContent = scen.nombre || 'Sin nombre';
+      if (pill) {
+        const star = scenariosState.vigenteId === scen.id ? '<span class="vigente-star" title="Escenario vigente">★</span>' : '';
+        pill.innerHTML = `${star}${escapeHtml(scen.nombre || 'Sin nombre')}`;
+      }
       persist();
     });
 
@@ -526,7 +622,11 @@ export function renderScenariosView(container, ctx) {
       inp.addEventListener('input', () => {
         const item = scen.presupuesto.find((x) => x.id === inp.dataset.budgetName);
         if (item) {
+          const prevConcepto = item.concepto;
           item.concepto = inp.value;
+          if (!item.categoriaTx || normalizeText(item.categoriaTx) === normalizeText(prevConcepto)) {
+            item.categoriaTx = inp.value.trim() || 'Concepto';
+          }
           persist();
         }
       });
@@ -543,6 +643,20 @@ export function renderScenariosView(container, ctx) {
       });
     });
 
+    container.querySelectorAll('[data-budget-q]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.budgetQ;
+        const item = scen.presupuesto.find((x) => x.id === id);
+        if (!item) return;
+        item.quincena = normalizeQuincenaMode(btn.dataset.qVal);
+        container.querySelectorAll(`[data-budget-q="${id}"]`).forEach((b) => {
+          b.classList.toggle('active', b.dataset.qVal === item.quincena);
+        });
+        persist();
+        refreshLiveMetrics();
+      });
+    });
+
     container.querySelectorAll('[data-del-budget]').forEach((btn) => {
       btn.addEventListener('click', () => {
         scen.presupuesto = scen.presupuesto.filter((x) => x.id !== btn.dataset.delBudget);
@@ -556,16 +670,21 @@ export function renderScenariosView(container, ctx) {
       const nameEl = container.querySelector('#new-budget-name');
       const amtEl = container.querySelector('#new-budget-amt');
       const grpEl = container.querySelector('#new-budget-group');
+      const qEl = container.querySelector('#new-budget-q');
       const concepto = String(nameEl.value || '').trim();
       const monto = Math.max(0, toNumber(amtEl.value));
       const grupo = grpEl.value || 'Otros';
+      const quincena = normalizeQuincenaMode(qEl?.value, 'BOTH');
       if (!concepto) return;
       scen.presupuesto.push({
         id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         grupo,
         concepto,
+        categoriaTx: concepto,
         monto,
-        activo: true
+        quincena,
+        activo: true,
+        notas: ''
       });
       persist();
       fullRender();
