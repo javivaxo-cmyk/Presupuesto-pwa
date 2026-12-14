@@ -9,11 +9,15 @@
  */
 import {
   buildScenarioFromLifeOS,
+  computeBudgetItemTotals,
   evaluateScenario,
   formatMXN,
+  isSubscriptionBudgetItem,
+  makeSubId,
   normalizeQuincenaMode,
   normalizeText,
   resolveConceptQuincena,
+  round2,
   toNumber
 } from './finance-engine.js';
 import { escapeHtml } from './ui-dashboard.js';
@@ -46,6 +50,30 @@ export function renderScenariosView(container, ctx) {
   // Actualiza SOLO el resumen superior y subtotales sin destruir el input enfocado
   const refreshLiveMetrics = () => {
     const scen = getActive();
+
+    for (const it of scen.presupuesto || []) {
+      if (isSubscriptionBudgetItem(it)) {
+        const subsList = Array.isArray(it.subItems) ? it.subItems : [];
+        if (!Array.isArray(it.subItems)) it.subItems = subsList;
+        const totals = computeBudgetItemTotals({ ...it, activo: true });
+        it.monto = totals.total;
+        const activeCount = subsList.filter((s) => s && s.activo !== false).length;
+
+        const elAmt = container.querySelector(`[data-budget-amt="${it.id}"]`);
+        if (elAmt && document.activeElement !== elAmt) elAmt.value = it.monto;
+
+        const elSplit = container.querySelector(`[data-sub-qsplit="${it.id}"]`);
+        if (elSplit) {
+          elSplit.textContent = `Qna 1: ${formatMXN(totals.q1, { decimals: 0 })} · Qna 2: ${formatMXN(totals.q2, { decimals: 0 })}`;
+        }
+
+        const elCount = container.querySelector(`[data-sub-count="${it.id}"]`);
+        if (elCount) {
+          elCount.textContent = `${activeCount}/${subsList.length} activas`;
+        }
+      }
+    }
+
     const res = evaluateScenario(scen, liveMonthlyTotal);
     const isQ1 = viewPeriod === 'q1';
     const isQ2 = viewPeriod === 'q2';
@@ -337,23 +365,71 @@ export function renderScenariosView(container, ctx) {
             </div>
             <div class="collapse-list" style="margin-top:0;">
               ${items.map((it) => {
+                const isSubConcept = isSubscriptionBudgetItem(it);
+                const subsList = isSubConcept ? (Array.isArray(it.subItems) ? it.subItems : []) : null;
                 const qVal = normalizeQuincenaMode(it.quincena, resolveConceptQuincena(it));
+                const subTotals = isSubConcept ? computeBudgetItemTotals({ ...it, subItems: subsList, activo: true }) : null;
+                const activeSubCount = isSubConcept ? subsList.filter((s) => s && s.activo !== false).length : 0;
+
                 return `
                   <div class="edit-row budget-row" data-budget-id="${escapeHtml(it.id)}">
                     <div class="budget-row-main">
                       <button type="button" class="switch-btn ${it.activo !== false ? 'on' : ''}" data-toggle-budget="${escapeHtml(it.id)}" aria-label="Activar o quitar del presupuesto"></button>
                       <input class="input input-sm" type="text" data-budget-name="${escapeHtml(it.id)}" value="${escapeHtml(it.concepto)}" placeholder="Concepto" />
-                      <input class="input input-sm tabular" type="number" inputmode="decimal" min="0" step="10" data-budget-amt="${escapeHtml(it.id)}" value="${toNumber(it.monto)}" />
+                      <input class="input input-sm tabular ${isSubConcept ? 'input-readonly' : ''}" type="number" inputmode="decimal" min="0" step="10" data-budget-amt="${escapeHtml(it.id)}" value="${isSubConcept ? subTotals.total : toNumber(it.monto)}" ${isSubConcept ? 'readonly title="Total calculado desde tus suscripciones"' : ''} />
                       <button type="button" class="del-btn" data-del-budget="${escapeHtml(it.id)}" aria-label="Eliminar concepto">${TRASH_SVG}</button>
                     </div>
-                    <div class="budget-row-qbar">
-                      <span class="budget-row-qlbl">Pago en:</span>
-                      <div class="q-seg" role="group" aria-label="Quincena de pago para ${escapeHtml(it.concepto)}">
-                        <button type="button" class="q-seg-btn ${qVal === 'Q1' ? 'active' : ''}" data-budget-q="${escapeHtml(it.id)}" data-q-val="Q1">Qna 1</button>
-                        <button type="button" class="q-seg-btn ${qVal === 'Q2' ? 'active' : ''}" data-budget-q="${escapeHtml(it.id)}" data-q-val="Q2">Qna 2</button>
-                        <button type="button" class="q-seg-btn ${qVal === 'BOTH' ? 'active' : ''}" data-budget-q="${escapeHtml(it.id)}" data-q-val="BOTH">Ambas</button>
+                    ${isSubConcept ? `
+                      <div class="budget-row-qbar">
+                        <span class="budget-row-qlbl tabular" data-sub-qsplit="${escapeHtml(it.id)}">Qna 1: ${escapeHtml(formatMXN(subTotals.q1, { decimals: 0 }))} · Qna 2: ${escapeHtml(formatMXN(subTotals.q2, { decimals: 0 }))}</span>
+                        <span class="sub-count-badge" data-sub-count="${escapeHtml(it.id)}">${activeSubCount}/${subsList.length} activas</span>
                       </div>
-                    </div>
+                      <div class="sub-budget-panel" data-subpanel="${escapeHtml(it.id)}">
+                        ${subsList.length === 0
+                          ? '<div class="help-text">Sin suscripciones registradas. Agrega una abajo.</div>'
+                          : subsList.map((sub) => `
+                            <div class="sub-item-card" data-sub-item="${escapeHtml(sub.id)}">
+                              <div class="sub-item-main">
+                                <button type="button" class="switch-btn ${sub.activo !== false ? 'on' : ''}" data-toggle-sub="${escapeHtml(sub.id)}" data-parent-id="${escapeHtml(it.id)}" aria-label="Activar o desactivar suscripción"></button>
+                                <input class="input input-sm" type="text" data-sub-name="${escapeHtml(sub.id)}" data-parent-id="${escapeHtml(it.id)}" value="${escapeHtml(sub.nombre)}" placeholder="Nombre" />
+                                <input class="input input-sm tabular" type="number" inputmode="decimal" min="0" step="10" data-sub-amt="${escapeHtml(sub.id)}" data-parent-id="${escapeHtml(it.id)}" value="${toNumber(sub.monto)}" />
+                                <button type="button" class="del-btn" data-del-sub="${escapeHtml(sub.id)}" data-parent-id="${escapeHtml(it.id)}" aria-label="Eliminar suscripción">${TRASH_SVG}</button>
+                              </div>
+                              <div class="sub-item-qbar">
+                                <span class="budget-row-qlbl">Cobro en:</span>
+                                <div class="q-seg" role="group" aria-label="Quincena de ${escapeHtml(sub.nombre)}">
+                                  <button type="button" class="q-seg-btn ${sub.quincena !== 'Q2' ? 'active' : ''}" data-sub-q="${escapeHtml(sub.id)}" data-parent-id="${escapeHtml(it.id)}" data-q-val="Q1">Qna 1</button>
+                                  <button type="button" class="q-seg-btn ${sub.quincena === 'Q2' ? 'active' : ''}" data-sub-q="${escapeHtml(sub.id)}" data-parent-id="${escapeHtml(it.id)}" data-q-val="Q2">Qna 2</button>
+                                </div>
+                              </div>
+                            </div>
+                          `).join('')}
+
+                        <form class="sub-add-box" data-form-add-sub="${escapeHtml(it.id)}">
+                          <div class="sub-add-title">+ Agregar suscripción</div>
+                          <div class="sub-add-grid">
+                            <input class="input input-sm" type="text" data-new-sub-name="${escapeHtml(it.id)}" placeholder="Ej. Netflix, Spotify..." required />
+                            <input class="input input-sm tabular" type="number" inputmode="decimal" min="0" step="10" data-new-sub-amt="${escapeHtml(it.id)}" placeholder="Monto $" required />
+                          </div>
+                          <div class="sub-add-actions">
+                            <select class="input input-sm" data-new-sub-q="${escapeHtml(it.id)}" style="flex:1;">
+                              <option value="Q1">Cobro: Qna 1</option>
+                              <option value="Q2">Cobro: Qna 2</option>
+                            </select>
+                            <button type="submit" class="btn-pill primary" style="min-height:36px;padding:4px 14px;">+ Agregar</button>
+                          </div>
+                        </form>
+                      </div>
+                    ` : `
+                      <div class="budget-row-qbar">
+                        <span class="budget-row-qlbl">Pago en:</span>
+                        <div class="q-seg" role="group" aria-label="Quincena de pago para ${escapeHtml(it.concepto)}">
+                          <button type="button" class="q-seg-btn ${qVal === 'Q1' ? 'active' : ''}" data-budget-q="${escapeHtml(it.id)}" data-q-val="Q1">Qna 1</button>
+                          <button type="button" class="q-seg-btn ${qVal === 'Q2' ? 'active' : ''}" data-budget-q="${escapeHtml(it.id)}" data-q-val="Q2">Qna 2</button>
+                          <button type="button" class="q-seg-btn ${qVal === 'BOTH' ? 'active' : ''}" data-budget-q="${escapeHtml(it.id)}" data-q-val="BOTH">Ambas</button>
+                        </div>
+                      </div>
+                    `}
                   </div>
                 `;
               }).join('')}
@@ -481,6 +557,7 @@ export function renderScenariosView(container, ctx) {
       fullRender();
     });
 
+
     container.querySelector('#btn-scen-dup')?.addEventListener('click', () => {
       const copy = JSON.parse(JSON.stringify(scen));
       copy.id = `scen_${Date.now()}`;
@@ -490,6 +567,7 @@ export function renderScenariosView(container, ctx) {
       persist();
       fullRender();
     });
+
 
     container.querySelector('#btn-scen-import')?.addEventListener('click', () => {
       const imported = buildScenarioFromLifeOS(
@@ -516,6 +594,7 @@ export function renderScenariosView(container, ctx) {
       persist();
       fullRender();
     });
+
 
     // Nombre escenario
     container.querySelector('#input-scen-name')?.addEventListener('input', (e) => {
@@ -565,6 +644,7 @@ export function renderScenariosView(container, ctx) {
       persist();
       fullRender();
     });
+
 
     container.querySelectorAll('[data-toggle-extra]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -676,18 +756,131 @@ export function renderScenariosView(container, ctx) {
       const grupo = grpEl.value || 'Otros';
       const quincena = normalizeQuincenaMode(qEl?.value, 'BOTH');
       if (!concepto) return;
-      scen.presupuesto.push({
+      const isSubNew = isSubscriptionBudgetItem({ concepto });
+      const newItem = {
         id: `b_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         grupo,
         concepto,
-        categoriaTx: concepto,
+        categoriaTx: isSubNew ? 'Suscripcion' : concepto,
         monto,
         quincena,
         activo: true,
         notas: ''
-      });
+      };
+      if (isSubNew) {
+        newItem.subItems = monto > 0
+          ? [{
+              id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+              nombre: 'Suscripción 1',
+              monto: round2(monto),
+              quincena: quincena === 'Q2' ? 'Q2' : 'Q1',
+              activo: true
+            }]
+          : [];
+      }
+      scen.presupuesto.push(newItem);
       persist();
       fullRender();
+    });
+
+    // Sub-apartado de suscripciones individuales
+    const findSub = (parentId, subId) => {
+      const parent = scen.presupuesto.find((x) => x.id === parentId);
+      if (!parent || !Array.isArray(parent.subItems)) return { parent: null, sub: null };
+      return { parent, sub: parent.subItems.find((s) => s.id === subId) || null };
+    };
+
+    container.querySelectorAll('[data-toggle-sub]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const { parent, sub } = findSub(btn.dataset.parentId, btn.dataset.toggleSub);
+        if (!parent || !sub) return;
+        sub.activo = sub.activo === false;
+        btn.classList.toggle('on', sub.activo !== false);
+        parent.monto = computeBudgetItemTotals({ ...parent, activo: true }).total;
+        persist();
+        refreshLiveMetrics();
+      });
+    });
+
+    container.querySelectorAll('[data-sub-name]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const { sub } = findSub(inp.dataset.parentId, inp.dataset.subName);
+        if (sub) {
+          sub.nombre = inp.value;
+          persist();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-sub-amt]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const { parent, sub } = findSub(inp.dataset.parentId, inp.dataset.subAmt);
+        if (!parent || !sub) return;
+        sub.monto = round2(Math.max(0, toNumber(inp.value)));
+        parent.monto = computeBudgetItemTotals({ ...parent, activo: true }).total;
+        persist();
+        refreshLiveMetrics();
+      });
+    });
+
+    container.querySelectorAll('[data-sub-q]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const subId = btn.dataset.subQ;
+        const parentId = btn.dataset.parentId;
+        const { parent, sub } = findSub(parentId, subId);
+        if (!parent || !sub) return;
+        sub.quincena = btn.dataset.qVal === 'Q2' ? 'Q2' : 'Q1';
+        container.querySelectorAll(`[data-sub-q="${subId}"][data-parent-id="${parentId}"]`).forEach((b) => {
+          b.classList.toggle('active', b.dataset.qVal === sub.quincena);
+        });
+        persist();
+        refreshLiveMetrics();
+      });
+    });
+
+    container.querySelectorAll('[data-del-sub]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const parent = scen.presupuesto.find((x) => x.id === btn.dataset.parentId);
+        if (!parent || !Array.isArray(parent.subItems)) return;
+        parent.subItems = parent.subItems.filter((s) => s.id !== btn.dataset.delSub);
+        parent.monto = parent.subItems.length > 0
+          ? computeBudgetItemTotals({ ...parent, activo: true }).total
+          : 0;
+        persist();
+        fullRender();
+      });
+    });
+
+    container.querySelectorAll('[data-form-add-sub]').forEach((form) => {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const parentId = form.dataset.formAddSub;
+        const parent = scen.presupuesto.find((x) => x.id === parentId);
+        if (!parent) return;
+        const nameEl = form.querySelector(`[data-new-sub-name="${parentId}"]`);
+        const amtEl = form.querySelector(`[data-new-sub-amt="${parentId}"]`);
+        const qEl = form.querySelector(`[data-new-sub-q="${parentId}"]`);
+        const nombre = String(nameEl?.value || '').trim();
+        const monto = round2(Math.max(0, toNumber(amtEl?.value)));
+        const quincena = qEl?.value === 'Q2' ? 'Q2' : 'Q1';
+        if (!nombre) return;
+        parent.subItems = parent.subItems || [];
+        const baseId = makeSubId(nombre) || 'sub';
+        const uniqueId = parent.subItems.some((s) => s.id === baseId)
+          ? `${baseId}_${Date.now().toString(36).slice(-4)}`
+          : baseId;
+        parent.subItems.push({
+          id: uniqueId,
+          nombre,
+          monto,
+          quincena,
+          activo: true
+        });
+        parent.monto = computeBudgetItemTotals({ ...parent, activo: true }).total;
+        uiState.showScenarioSubs = true;
+        persist();
+        fullRender();
+      });
     });
 
     // Ahorros
@@ -696,6 +889,7 @@ export function renderScenariosView(container, ctx) {
       persist();
       fullRender();
     });
+
 
     container.querySelector('#btn-add-saving')?.addEventListener('click', () => {
       scen.ahorros = scen.ahorros || [];
@@ -710,6 +904,7 @@ export function renderScenariosView(container, ctx) {
       persist();
       fullRender();
     });
+
 
     container.querySelectorAll('[data-toggle-sav]').forEach((btn) => {
       btn.addEventListener('click', () => {

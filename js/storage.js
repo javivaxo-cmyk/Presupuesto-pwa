@@ -100,7 +100,7 @@ export function loadScenariosState(fallbackData, prefs = {}) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.list) && parsed.list.length > 0) {
         const list = parsed.list
-          .map((s) => normalizeScenario(s, fallbackData))
+          .map((s) => normalizeScenario(s, fallbackData, prefs))
           .filter(Boolean);
         if (list.length > 0) {
           const activeId = list.some((s) => s.id === parsed.activeId) ? parsed.activeId : list[0].id;

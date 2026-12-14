@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   applyVigenteScenario,
+  buildScenarioFromLifeOS,
   computeDashboardState,
   computeFixedExpenses,
   computeQuincenaSummary,
@@ -472,4 +473,213 @@ test('normalizeScenario migra escenarios antiguos sin quincena ni categoriaTx', 
   assert.equal(migrated.presupuesto[1].categoriaTx, 'Gym');
   assert.equal(migrated.presupuesto[2].quincena, 'BOTH');
   assert.equal(migrated.presupuesto[2].categoriaTx, 'Social');
+});
+
+test('evaluateScenario suma suscripciones individuales según Qna 1, Qna 2 y estado activo', () => {
+  const scenario = {
+    nombre: 'Subs individuales',
+    nominaQuincenal: 10000,
+    quincenasMes: 2,
+    presupuesto: [
+      {
+        id: 'sub_parent',
+        grupo: 'Fijos',
+        concepto: 'Suscripciones',
+        categoriaTx: 'Suscripcion',
+        monto: 999,
+        activo: true,
+        subItems: [
+          { id: 'nube', nombre: 'Nube', monto: 50, quincena: 'Q1', activo: true },
+          { id: 'ia', nombre: 'IA Pro', monto: 400, quincena: 'Q1', activo: true },
+          { id: 'spotify', nombre: 'Spotify', monto: 199, quincena: 'Q2', activo: true },
+          { id: 'pausada', nombre: 'Streaming Extra', monto: 250, quincena: 'Q2', activo: false }
+        ]
+      },
+      { id: 'desp', grupo: 'Despensa', concepto: 'Despensa', monto: 3000, quincena: 'BOTH', activo: true }
+    ],
+    ahorrosActivos: false,
+    ahorros: []
+  };
+
+  const res = evaluateScenario(scenario);
+  // Activas: 50 + 400 (Q1 = 450) + 199 (Q2 = 199) = 649; Despensa = 3000 -> Total 3649
+  assert.equal(res.presupuestoPorGrupo.Fijos, 649);
+  assert.equal(res.presupuestoTotal, 3649);
+  assert.equal(res.desgloseQuincenas.q1.presupuesto, 450 + 1500);
+  assert.equal(res.desgloseQuincenas.q2.presupuesto, 199 + 1500);
+});
+
+test('computeDashboardState usa suscripciones individuales del escenario vigente en fijos, tope y presupuesto', () => {
+  const baseData = createSyntheticDataset();
+  baseData.transacciones.push(
+    { rowIndex: 20, fechaISO: '2026-12-03', fechaBudgetISO: '2026-12-03', concepto: 'Nube', monto: 50, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' }
+  );
+  const escenario = {
+    id: 'scen_subs',
+    nombre: 'Con subs custom',
+    nominaQuincenal: 10000,
+    quincenasMes: 2,
+    presupuesto: [
+      {
+        id: 'p_sub',
+        grupo: 'Fijos',
+        concepto: 'Suscripciones',
+        categoriaTx: 'Suscripcion',
+        monto: 0,
+        activo: true,
+        subItems: [
+          { id: 'nube', nombre: 'Nube', monto: 50, quincena: 'Q1', activo: true },
+          { id: 'nueva', nombre: 'Chat Plus', monto: 350, quincena: 'Q1', activo: true },
+          { id: 'fit', nombre: 'Fitness', monto: 200, quincena: 'Q2', activo: true },
+          { id: 'inactiva', nombre: 'Inactiva', monto: 500, quincena: 'Q1', activo: false }
+        ]
+      }
+    ],
+    ahorrosActivos: false,
+    ahorros: []
+  };
+
+  const stateQ1 = computeDashboardState(baseData, getQuincenaRange(2026, 12, 1), {
+    todayISO: '2026-12-10',
+    vigenteScenario: escenario
+  });
+  const stateQ2 = computeDashboardState(baseData, getQuincenaRange(2026, 12, 2), {
+    todayISO: '2026-12-20',
+    vigenteScenario: escenario
+  });
+
+  // Tope quincenal: Q1 = 50 + 350 = 400; Q2 = 200
+  assert.equal(stateQ1.quincena.topeQuincenalReferencia, 400);
+  assert.equal(stateQ2.quincena.topeQuincenalReferencia, 200);
+
+  // Fijos: Nube ya pagada en Q1 -> pendiente Q1 = 350 (Chat Plus); pendiente mes = 350 + 200 = 550
+  const subFijoQ1 = stateQ1.fijos.items.find((it) => it.categoria === 'Suscripcion');
+  assert.equal(subFijoQ1.cadencia, 'PER_ITEM');
+  assert.equal(subFijoQ1.pendienteQuincena, 350);
+  assert.equal(subFijoQ1.pendienteMes, 550);
+  assert.equal(subFijoQ1.subItems.length, 3);
+
+  const subRow = stateQ1.presupuesto.rows.find((r) => r.categoriaTx === 'Suscripcion');
+  assert.equal(subRow.tope, 600);
+  assert.equal(subRow.topeQuincena, 400);
+  assert.equal(subRow.quincena, 'PER_ITEM');
+});
+
+test('buildScenarioFromLifeOS y normalizeScenario inicializan subItems desde las notas de LifeOS', () => {
+  const data = {
+    reglas: { nominaEstimada: 9500 },
+    presupuesto: [
+      {
+        grupo: 'Fijos',
+        concepto: 'Suscripciones',
+        categoriaTx: 'Suscripcion',
+        tope: 600,
+        notas: 'Nube 50 + IA Pro 350 + Gym App 200'
+      }
+    ],
+    transacciones: [
+      { rowIndex: 10, fechaISO: '2026-11-22', fechaBudgetISO: '2026-11-22', concepto: 'Gym App', monto: 200, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' }
+    ]
+  };
+
+  const built = buildScenarioFromLifeOS(data, 'Base');
+  const subBuilt = built.presupuesto[0];
+  assert.equal(subBuilt.subItems.length, 3);
+  assert.equal(subBuilt.monto, 600);
+  assert.equal(subBuilt.subItems.find((s) => s.nombre === 'Gym App').quincena, 'Q2');
+
+  const migrated = normalizeScenario(
+    {
+      id: 'old_sub',
+      nombre: 'Sin subItems',
+      nominaQuincenal: 9500,
+      quincenasMes: 2,
+      presupuesto: [{ id: 's1', grupo: 'Fijos', concepto: 'Suscripciones', monto: 600, activo: true }]
+    },
+    data,
+    { subscriptionSchedule: { ia_pro: 'Q2' } }
+  );
+  const subMigrated = migrated.presupuesto[0];
+  assert.equal(subMigrated.subItems.length, 3);
+  assert.equal(subMigrated.subItems.find((s) => s.id === 'ia_pro').quincena, 'Q2');
+});
+
+test('computeMonthlyBudgetProgress y computeFixedExpenses siempre desglosan suscripciones en modo LifeOS base y vigente', () => {
+  const baseData = {
+    reglas: {
+      topeMensual: 600,
+      rentaQ1: 0,
+      prestamoQuincena: 0,
+      gasolina: 0,
+      gym: 0,
+      telefonia: 0,
+      suscripcion: 600,
+      extraPrestamo: 0
+    },
+    presupuesto: [
+      {
+        grupo: 'Fijos',
+        concepto: 'Suscripciones',
+        categoriaTx: 'Suscripcion',
+        tope: 600,
+        notas: 'Nube 50 + IA Pro 350 + Gym App 200'
+      }
+    ],
+    transacciones: [
+      { rowIndex: 10, fechaISO: '2026-11-22', fechaBudgetISO: '2026-11-22', concepto: 'Gym App', monto: 200, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' },
+      { rowIndex: 11, fechaISO: '2026-12-03', fechaBudgetISO: '2026-12-03', concepto: 'Nube', monto: 50, tipo: 'Gasto', cuenta: 'NU', categoria: 'Suscripcion' }
+    ]
+  };
+
+  // Incluso si fixedSchedule tiene suscripcion: 'Q1', computeFixedExpenses y presupuesto deben desglosarlas
+  const stateBaseQ1 = computeDashboardState(baseData, getQuincenaRange(2026, 12, 1), {
+    todayISO: '2026-12-10',
+    fixedSchedule: { suscripcion: 'Q1' }
+  });
+  const baseFixedSub = stateBaseQ1.fijos.items.find((i) => i.id === 'suscripcion');
+  assert.equal(baseFixedSub.subItems.length, 3);
+
+  const baseBudgetSub = stateBaseQ1.presupuesto.rows.find((r) => r.categoriaTx === 'Suscripcion');
+  assert.equal(baseBudgetSub.quincena, 'PER_ITEM');
+  assert.equal(baseBudgetSub.subItems.length, 3);
+  assert.equal(baseBudgetSub.topeQuincena, 400); // Nube 50 + IA Pro 350
+  const nubeSub = baseBudgetSub.subItems.find((s) => s.id === 'nube');
+  const gymSub = baseBudgetSub.subItems.find((s) => s.id === 'gym_app');
+  assert.equal(nubeSub.gastoMes, 50);
+  assert.equal(nubeSub.gastoQuincena, 50);
+  assert.equal(nubeSub.disponibleQuincena, 0);
+  assert.equal(gymSub.quincena, 'Q2');
+  assert.equal(gymSub.topeQuincena, 0);
+
+  // Con escenario vigente con subItems
+  const scen = {
+    id: 'scen_sub_view',
+    nombre: 'Escenario Subs',
+    nominaQuincenal: 10000,
+    quincenasMes: 2,
+    presupuesto: [
+      {
+        id: 'p1',
+        grupo: 'Fijos',
+        concepto: 'Suscripciones',
+        categoriaTx: 'Suscripcion',
+        monto: 250,
+        activo: true,
+        subItems: [
+          { id: 'nube', nombre: 'Nube', monto: 50, quincena: 'Q1', activo: true },
+          { id: 'gym_app', nombre: 'Gym App', monto: 200, quincena: 'Q2', activo: true }
+        ]
+      }
+    ],
+    ahorrosActivos: false,
+    ahorros: []
+  };
+  const stateVigQ2 = computeDashboardState(baseData, getQuincenaRange(2026, 12, 2), {
+    todayISO: '2026-12-20',
+    vigenteScenario: scen
+  });
+  const vigBudgetSub = stateVigQ2.presupuesto.rows.find((r) => r.categoriaTx === 'Suscripcion');
+  assert.equal(vigBudgetSub.subItems.length, 2);
+  assert.equal(vigBudgetSub.topeQuincena, 200);
+  assert.equal(vigBudgetSub.subItems.find((s) => s.id === 'gym_app').topeQuincena, 200);
 });

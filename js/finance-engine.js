@@ -523,14 +523,22 @@ export function computeQuincenaSummary(data, qObj, todayISO = getMexicoTodayISO(
     let q2Sum = 0;
     for (const item of data.presupuesto) {
       if (!item || !item.concepto || item.activo === false) continue;
-      const tope = Math.max(0, toNumber(item.tope));
-      const qMode = resolveConceptQuincena(item, options.budgetSchedule, options.fixedSchedule);
-      if (qMode === 'Q1') q1Sum += tope;
-      else if (qMode === 'Q2') q2Sum += tope;
-      else {
-        q1Sum += tope / 2;
-        q2Sum += tope / 2;
+      if (isSubscriptionBudgetItem(item) && !Array.isArray(item.subItems) && item.notas) {
+        const subs = resolveSubscriptionsSchedule(
+          { presupuesto: [item], transacciones: data.transacciones },
+          options.subscriptionSchedule || {}
+        ).subscriptions;
+        if (subs.length > 0) {
+          for (const s of subs) {
+            if (s.quincena === 'Q2') q2Sum += s.monto;
+            else q1Sum += s.monto;
+          }
+          continue;
+        }
       }
+      const totals = computeBudgetItemTotals(item, options.budgetSchedule, options.fixedSchedule);
+      q1Sum += totals.q1;
+      q2Sum += totals.q2;
     }
     const presSum = round2(q1Sum + q2Sum);
     const reglaTope = toNumber(reglas.topeMensual);
@@ -687,10 +695,61 @@ export function resolveConceptQuincena(item, budgetSchedule = {}, fixedSchedule 
   return 'BOTH';
 }
 
-export function normalizeScenario(scenario, fallbackData = null) {
+export function isSubscriptionBudgetItem(item) {
+  return normalizeText(item?.categoriaTx) === 'suscripcion' || normalizeText(item?.concepto).startsWith('suscrip');
+}
+
+export function normalizeScenarioSubItem(sub, idx = 0) {
+  const nombre = String(sub?.nombre || `Suscripción ${idx + 1}`).trim() || `Suscripción ${idx + 1}`;
+  const baseId = makeSubId(nombre) || `sub_${idx}`;
+  return {
+    id: sub?.id || `${baseId}_${idx}`,
+    nombre,
+    monto: round2(Math.max(0, toNumber(sub?.monto))),
+    quincena: sub?.quincena === 'Q2' ? 'Q2' : 'Q1',
+    activo: sub?.activo !== false
+  };
+}
+
+export function formatSubscriptionsNote(subItems = []) {
+  return (Array.isArray(subItems) ? subItems : [])
+    .filter((s) => s && s.activo !== false && toNumber(s.monto) > 0 && s.nombre)
+    .map((s) => `${s.nombre} ${round2(toNumber(s.monto))}`)
+    .join(' + ');
+}
+
+export function computeBudgetItemTotals(item, budgetSchedule = {}, fixedSchedule = {}) {
+  if (!item || item.activo === false) {
+    return { total: 0, q1: 0, q2: 0 };
+  }
+  if (Array.isArray(item.subItems) && (item.subItems.length > 0 || isSubscriptionBudgetItem(item))) {
+    if (item.subItems.length > 0) {
+      let q1 = 0;
+      let q2 = 0;
+      for (const sub of item.subItems) {
+        if (!sub || sub.activo === false) continue;
+        const amt = Math.max(0, toNumber(sub.monto));
+        if (sub.quincena === 'Q2') q2 += amt;
+        else q1 += amt;
+      }
+      q1 = round2(q1);
+      q2 = round2(q2);
+      return { total: round2(q1 + q2), q1, q2 };
+    }
+  }
+  const monto = round2(Math.max(0, toNumber(item.monto ?? item.tope)));
+  const qMode = resolveConceptQuincena(item, budgetSchedule, fixedSchedule);
+  if (qMode === 'Q1') return { total: monto, q1: monto, q2: 0 };
+  if (qMode === 'Q2') return { total: monto, q1: 0, q2: monto };
+  const q1 = round2(monto / 2);
+  return { total: monto, q1, q2: round2(monto - q1) };
+}
+
+export function normalizeScenario(scenario, fallbackData = null, prefs = {}) {
   if (!scenario || typeof scenario !== 'object') return null;
   const fallbackPres = Array.isArray(fallbackData?.presupuesto) ? fallbackData.presupuesto : [];
   const rawPres = Array.isArray(scenario.presupuesto) ? scenario.presupuesto : [];
+  const subSchedule = prefs?.subscriptionSchedule || {};
 
   const presupuesto = rawPres.map((item, idx) => {
     const concepto = String(item?.concepto || 'Concepto').trim() || 'Concepto';
@@ -701,17 +760,45 @@ export function normalizeScenario(scenario, fallbackData = null) {
         normalizeText(p.concepto) === normalizeText(concepto)
       )
     );
+    const notas = item?.notas !== undefined ? String(item.notas || '') : String(matched?.notas || '');
     const quincena = resolveConceptQuincena({ ...item, concepto, categoriaTx });
-    return {
+    let monto = Math.max(0, toNumber(item?.monto ?? item?.tope));
+    let subItems;
+
+    if (isSubscriptionBudgetItem({ concepto, categoriaTx })) {
+      if (Array.isArray(item?.subItems)) {
+        subItems = item.subItems.map((s, sIdx) => normalizeScenarioSubItem(s, sIdx));
+      } else {
+        const resolvedSubs = fallbackData
+          ? resolveSubscriptionsSchedule(fallbackData, subSchedule).subscriptions
+          : parseSubscriptionsFromNote(notas).map((s) => ({
+              ...s,
+              quincena: subSchedule?.[s.id] === 'Q2' ? 'Q2' : 'Q1'
+            }));
+        const parsedSum = round2(resolvedSubs.reduce((acc, s) => acc + toNumber(s.monto), 0));
+        if (resolvedSubs.length > 0 && (monto === 0 || Math.abs(parsedSum - monto) <= 1)) {
+          subItems = resolvedSubs.map((s, sIdx) => normalizeScenarioSubItem({ ...s, activo: true }, sIdx));
+        }
+      }
+      if (Array.isArray(subItems) && subItems.length > 0) {
+        monto = round2(subItems.reduce((acc, s) => (s.activo !== false ? acc + s.monto : acc), 0));
+      }
+    }
+
+    const out = {
       id: item?.id || `b_${idx}_${Date.now()}`,
       grupo: String(item?.grupo || matched?.grupo || 'Otros').trim() || 'Otros',
       concepto,
       categoriaTx,
-      monto: Math.max(0, toNumber(item?.monto ?? item?.tope)),
+      monto,
       quincena,
       activo: item?.activo !== false,
-      notas: item?.notas !== undefined ? String(item.notas || '') : String(matched?.notas || '')
+      notas
     };
+    if (Array.isArray(subItems)) {
+      out.subItems = subItems;
+    }
+    return out;
   });
 
   return {
@@ -769,9 +856,23 @@ function matchesSubscriptionTx(tx, sub) {
  */
 export function resolveSubscriptionsSchedule(data, customSubSchedule = {}) {
   const presList = Array.isArray(data?.presupuesto) ? data.presupuesto : [];
-  const subRow = presList.find(
-    (p) => normalizeText(p?.categoriaTx) === 'suscripcion' || normalizeText(p?.concepto).startsWith('suscrip')
-  );
+  const subRow = presList.find((p) => isSubscriptionBudgetItem(p));
+
+  if (Array.isArray(subRow?.subItems)) {
+    const subscriptions = subRow.subItems
+      .filter((s) => s && s.activo !== false)
+      .map((s, idx) => {
+        const norm = normalizeScenarioSubItem(s, idx);
+        return {
+          id: norm.id,
+          nombre: norm.nombre,
+          monto: norm.monto,
+          quincena: norm.quincena
+        };
+      });
+    return { subscriptions };
+  }
+
   const parsed = parseSubscriptionsFromNote(subRow?.notas || '');
   if (parsed.length === 0) return { subscriptions: [] };
 
@@ -826,29 +927,8 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubS
   const monthStart = r1.start;
   const monthEnd = r2.end;
 
-  const buildSubItemsResult = (subRowNotas, subPresMes, suscripcionMes, suscripcionQ1, suscripcionQ2) => {
-    const parsed = parseSubscriptionsFromNote(subRowNotas || '');
-    if (parsed.length === 0) return null;
-
-    const subTxs = txs
-      .filter((tx) => !isRegulatorTx(tx) && tx.tipo === 'Gasto' && normalizeText(tx.categoria) === 'suscripcion')
-      .sort((a, b) => {
-        if (a.fechaTime !== b.fechaTime) return b.fechaTime.localeCompare(a.fechaTime);
-        return b.rowIndex - a.rowIndex;
-      });
-
-    const subscriptions = parsed.map((sub) => {
-      const override = customSubSchedule?.[sub.id];
-      if (override === 'Q1' || override === 'Q2') {
-        return { ...sub, quincena: override };
-      }
-      const lastTx = subTxs.find((tx) => matchesSubscriptionTx(tx, sub));
-      if (lastTx) {
-        const q = getActiveQuincena(lastTx.fechaBudgetISO).q;
-        return { ...sub, quincena: q === 2 ? 'Q2' : 'Q1' };
-      }
-      return { ...sub, quincena: 'Q1' };
-    });
+  const buildSubItemsFromSubscriptions = (subscriptions, subPresMes, suscripcionMes, suscripcionQ1, suscripcionQ2) => {
+    if (!Array.isArray(subscriptions) || subscriptions.length === 0) return null;
 
     const subItems = subscriptions.map((sub) => {
       const sumSubInRange = (start, end) => round2(
@@ -895,6 +975,33 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubS
       pagado: subPendQ <= 0.01,
       subItems
     };
+  };
+
+  const buildSubItemsResult = (subRowNotas, subPresMes, suscripcionMes, suscripcionQ1, suscripcionQ2) => {
+    const parsed = parseSubscriptionsFromNote(subRowNotas || '');
+    if (parsed.length === 0) return null;
+
+    const subTxs = txs
+      .filter((tx) => !isRegulatorTx(tx) && tx.tipo === 'Gasto' && normalizeText(tx.categoria) === 'suscripcion')
+      .sort((a, b) => {
+        if (a.fechaTime !== b.fechaTime) return b.fechaTime.localeCompare(a.fechaTime);
+        return b.rowIndex - a.rowIndex;
+      });
+
+    const subscriptions = parsed.map((sub) => {
+      const override = customSubSchedule?.[sub.id];
+      if (override === 'Q1' || override === 'Q2') {
+        return { ...sub, quincena: override };
+      }
+      const lastTx = subTxs.find((tx) => matchesSubscriptionTx(tx, sub));
+      if (lastTx) {
+        const q = getActiveQuincena(lastTx.fechaBudgetISO).q;
+        return { ...sub, quincena: q === 2 ? 'Q2' : 'Q1' };
+      }
+      return { ...sub, quincena: 'Q1' };
+    });
+
+    return buildSubItemsFromSubscriptions(subscriptions, subPresMes, suscripcionMes, suscripcionQ1, suscripcionQ2);
   };
 
   if (data.vigenteScenario) {
@@ -976,10 +1083,37 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubS
         continue;
       }
 
-      if (legacyId === 'suscripcion' && cadencia === 'BOTH' && item.notas) {
-        const parsed = parseSubscriptionsFromNote(item.notas);
-        const parsedSum = round2(parsed.reduce((acc, s) => acc + s.monto, 0));
-        if (parsed.length > 0 && Math.abs(parsedSum - presupuestoMes) <= 1) {
+      if (legacyId === 'suscripcion') {
+        if (Array.isArray(item.subItems) && item.subItems.length > 0) {
+          const activeSubs = item.subItems
+            .filter((s) => s && s.activo !== false)
+            .map((s, idx) => normalizeScenarioSubItem(s, idx));
+          if (activeSubs.length > 0) {
+            const subRes = buildSubItemsFromSubscriptions(activeSubs, presupuestoMes, pagadoMes, pagadoQ1, pagadoQ2);
+            if (subRes) {
+              subRes.id = item.id || 'suscripcion';
+              subRes.nombre = item.concepto || 'Suscripciones';
+              items.push(subRes);
+              continue;
+            }
+          } else {
+            items.push({
+              id: item.id || 'suscripcion',
+              nombre: item.concepto || 'Suscripciones',
+              categoria: catName,
+              cadencia: 'PER_ITEM',
+              presupuestoMes: 0,
+              pagadoMes,
+              pagadoQuincena: qObj.q === 1 ? pagadoQ1 : pagadoQ2,
+              pendienteMes: 0,
+              pendienteQuincena: 0,
+              pagado: true,
+              subItems: []
+            });
+            continue;
+          }
+        }
+        if (!Array.isArray(item.subItems) && item.notas) {
           const subRes = buildSubItemsResult(item.notas, presupuestoMes, pagadoMes, pagadoQ1, pagadoQ2);
           if (subRes) {
             subRes.id = item.id || 'suscripcion';
@@ -1174,9 +1308,13 @@ export function computeFixedExpenses(data, qObj, customSchedule = {}, customSubS
     (p) => normalizeText(p?.categoriaTx) === 'suscripcion' || normalizeText(p?.concepto).startsWith('suscrip')
   );
   const suscripcionQ2 = sumCategoryInRange(txs, r2.start, r2.end, 'Suscripcion');
-  const subItemResult = schedule.suscripcion === 'BOTH'
-    ? buildSubItemsResult(subRow?.notas || '', toNumber(reglas.suscripcion), suscripcionMes, suscripcionQ1, suscripcionQ2)
-    : null;
+  const subItemResult = buildSubItemsResult(
+    subRow?.notas || '',
+    toNumber(reglas.suscripcion),
+    suscripcionMes,
+    suscripcionQ1,
+    suscripcionQ2
+  );
 
   if (subItemResult) {
     items.push(subItemResult);
@@ -1267,15 +1405,63 @@ export function computeMonthlyBudgetProgress(data, qObj, options = {}) {
 
   const rows = budgetItems.map((item) => {
     const catKey = (item.categoriaTx || item.concepto || '').trim().toLowerCase();
-    const tope = toNumber(item.tope);
-    const quincena = resolveConceptQuincena(item, options.budgetSchedule, options.fixedSchedule);
+    let itemTotals = computeBudgetItemTotals(item, options.budgetSchedule, options.fixedSchedule);
+    const tope = Array.isArray(item.subItems) ? itemTotals.total : toNumber(item.tope);
+    let quincena = resolveConceptQuincena(item, options.budgetSchedule, options.fixedSchedule);
 
-    if (quincena === 'Q1') totalTopeQ1 += tope;
-    else if (quincena === 'Q2') totalTopeQ2 += tope;
-    else {
-      totalTopeQ1 += tope / 2;
-      totalTopeQ2 += tope / 2;
+    let subItems;
+    if (isSubscriptionBudgetItem(item)) {
+      const subsSource = Array.isArray(item.subItems)
+        ? item.subItems
+            .filter((s) => s && s.activo !== false)
+            .map((s, idx) => normalizeScenarioSubItem(s, idx))
+        : resolveSubscriptionsSchedule(
+            { presupuesto: [item], transacciones: data.transacciones },
+            options.subscriptionSchedule || {}
+          ).subscriptions;
+
+      if (subsSource.length > 0) {
+        subItems = subsSource.map((sub) => {
+          const sumSub = (start, end) => round2(
+            txs
+              .filter((tx) => tx.fechaBudgetISO >= start && tx.fechaBudgetISO < end && matchesSubscriptionTx(tx, sub))
+              .reduce((acc, tx) => acc + tx.monto, 0)
+          );
+          const gastoMes = sumSub(r1.start, r2.end);
+          const gastoQuincena = sumSub(activeRange.start, activeRange.end);
+          const topeMes = round2(sub.monto);
+          const topeQuincenaSub = ((qObj.q === 1 && sub.quincena !== 'Q2') || (qObj.q === 2 && sub.quincena === 'Q2'))
+            ? topeMes
+            : 0;
+          return {
+            id: sub.id,
+            nombre: sub.nombre,
+            monto: topeMes,
+            quincena: sub.quincena === 'Q2' ? 'Q2' : 'Q1',
+            topeMes,
+            gastoMes,
+            disponibleMes: round2(topeMes - gastoMes),
+            topeQuincena: topeQuincenaSub,
+            gastoQuincena,
+            disponibleQuincena: round2(topeQuincenaSub - gastoQuincena),
+            pagadoEnMes: gastoMes > 0
+          };
+        });
+
+        const hasQ1 = subItems.some((s) => s.quincena !== 'Q2');
+        const hasQ2 = subItems.some((s) => s.quincena === 'Q2');
+        quincena = hasQ1 && hasQ2 ? 'PER_ITEM' : (hasQ2 ? 'Q2' : 'Q1');
+
+        if (!Array.isArray(item.subItems)) {
+          const subQ1 = round2(subItems.filter((s) => s.quincena !== 'Q2').reduce((a, s) => a + s.topeMes, 0));
+          const subQ2 = round2(subItems.filter((s) => s.quincena === 'Q2').reduce((a, s) => a + s.topeMes, 0));
+          itemTotals = { total: round2(subQ1 + subQ2), q1: subQ1, q2: subQ2 };
+        }
+      }
     }
+
+    totalTopeQ1 += itemTotals.q1;
+    totalTopeQ2 += itemTotals.q2;
 
     const gastoReal = !isVigente && typeof item.gastoReal === 'number' && !Number.isNaN(item.gastoReal)
       ? item.gastoReal
@@ -1286,9 +1472,7 @@ export function computeMonthlyBudgetProgress(data, qObj, options = {}) {
     if (pct > 1) estado = 'Excedido';
     else if (pct >= 0.85) estado = 'Alerta';
 
-    const topeQuincena = quincena === 'Q1'
-      ? (qObj.q === 1 ? tope : 0)
-      : (quincena === 'Q2' ? (qObj.q === 2 ? tope : 0) : round2(tope / 2));
+    const topeQuincena = qObj.q === 1 ? itemTotals.q1 : itemTotals.q2;
     const gastoQuincena = spendQuincenaByCat[catKey] || 0;
     const disponibleQuincena = round2(topeQuincena - gastoQuincena);
     const pctQuincena = topeQuincena > 0 ? gastoQuincena / topeQuincena : (gastoQuincena > 0 ? 1.01 : 0);
@@ -1298,7 +1482,7 @@ export function computeMonthlyBudgetProgress(data, qObj, options = {}) {
     else if (pctQuincena > 1) estadoQuincena = 'Excedido';
     else if (pctQuincena >= 0.85) estadoQuincena = 'Alerta';
 
-    return {
+    const rowOut = {
       id: item.id || makeConceptKey(item),
       grupo: item.grupo || 'Otros',
       concepto: item.concepto,
@@ -1315,6 +1499,8 @@ export function computeMonthlyBudgetProgress(data, qObj, options = {}) {
       pctQuincena,
       estadoQuincena
     };
+    if (subItems) rowOut.subItems = subItems;
+    return rowOut;
   });
 
   const excedidas = rows.filter((r) => r.estado === 'Excedido');
@@ -1355,15 +1541,24 @@ export function applyVigenteScenario(baseData, vigenteScenario) {
   const evalRes = evaluateScenario(scen);
   const activeItems = scen.presupuesto.filter((item) => item && item.activo !== false);
 
-  const presupuestoEfectivo = activeItems.map((item) => ({
-    id: item.id,
-    grupo: item.grupo || 'Otros',
-    concepto: item.concepto,
-    categoriaTx: item.categoriaTx || item.concepto,
-    tope: Math.max(0, toNumber(item.monto)),
-    quincena: normalizeQuincenaMode(item.quincena, resolveConceptQuincena(item)),
-    notas: item.notas || ''
-  }));
+  const presupuestoEfectivo = activeItems.map((item) => {
+    const hasSubItems = Array.isArray(item.subItems);
+    const subItems = hasSubItems
+      ? item.subItems.filter((s) => s && s.activo !== false).map((s, idx) => normalizeScenarioSubItem(s, idx))
+      : undefined;
+    const totals = computeBudgetItemTotals(item);
+    const out = {
+      id: item.id,
+      grupo: item.grupo || 'Otros',
+      concepto: item.concepto,
+      categoriaTx: item.categoriaTx || item.concepto,
+      tope: totals.total,
+      quincena: normalizeQuincenaMode(item.quincena, resolveConceptQuincena(item)),
+      notas: hasSubItems ? formatSubscriptionsNote(subItems) : (item.notas || '')
+    };
+    if (hasSubItems) out.subItems = subItems;
+    return out;
+  });
 
   const sumByLegacy = (legacyKey) => round2(
     presupuestoEfectivo
@@ -1411,7 +1606,11 @@ export function computeDashboardState(data, selectedQuincena, options = {}) {
   const subscriptionSchedule = options.subscriptionSchedule || {};
 
   const tdc = computeTdcSummary(effectiveData, qObj, { fixedSchedule, budgetSchedule });
-  const quincena = computeQuincenaSummary(effectiveData, qObj, todayISO, { fixedSchedule, budgetSchedule });
+  const quincena = computeQuincenaSummary(effectiveData, qObj, todayISO, {
+    fixedSchedule,
+    budgetSchedule,
+    subscriptionSchedule
+  });
   const fijos = computeFixedExpenses(
     effectiveData,
     qObj,
@@ -1419,7 +1618,11 @@ export function computeDashboardState(data, selectedQuincena, options = {}) {
     subscriptionSchedule,
     budgetSchedule
   );
-  const presupuesto = computeMonthlyBudgetProgress(effectiveData, qObj, { fixedSchedule, budgetSchedule });
+  const presupuesto = computeMonthlyBudgetProgress(effectiveData, qObj, {
+    fixedSchedule,
+    budgetSchedule,
+    subscriptionSchedule
+  });
 
   return {
     quincenaInfo: formatQuincenaLabel(qObj),
@@ -1465,21 +1668,13 @@ export function evaluateScenario(scenario, liveMonthlyBudgetTotal = 0) {
 
   for (const item of budgetItems) {
     if (item.activo === false) continue;
-    const monto = Math.max(0, toNumber(item.monto));
+    const totals = computeBudgetItemTotals(item);
     const grupo = (item.grupo || 'Otros').trim() || 'Otros';
-    const qMode = normalizeQuincenaMode(item.quincena, resolveConceptQuincena(item));
 
-    presupuestoTotal += monto;
-    presupuestoPorGrupo[grupo] = round2((presupuestoPorGrupo[grupo] || 0) + monto);
-
-    if (qMode === 'Q1') {
-      q1Presupuesto += monto;
-    } else if (qMode === 'Q2') {
-      q2Presupuesto += monto;
-    } else {
-      q1Presupuesto += monto / 2;
-      q2Presupuesto += monto / 2;
-    }
+    presupuestoTotal += totals.total;
+    presupuestoPorGrupo[grupo] = round2((presupuestoPorGrupo[grupo] || 0) + totals.total);
+    q1Presupuesto += totals.q1;
+    q2Presupuesto += totals.q2;
   }
   presupuestoTotal = round2(presupuestoTotal);
   q1Presupuesto = round2(q1Presupuesto);
@@ -1567,16 +1762,28 @@ export function buildScenarioFromLifeOS(data, name = 'Mi Presupuesto Actual', pr
     ? data.presupuesto
     : [];
 
-  const presupuesto = basePresupuesto.map((item, idx) => ({
-    id: `item_${idx}_${Date.now()}`,
-    grupo: item.grupo || 'Otros',
-    concepto: item.concepto || 'Concepto',
-    categoriaTx: item.categoriaTx || item.concepto || 'Concepto',
-    monto: toNumber(item.tope),
-    quincena: resolveConceptQuincena(item, prefs.budgetSchedule, prefs.fixedSchedule),
-    activo: true,
-    notas: item.notas || ''
-  }));
+  const { subscriptions: resolvedSubs } = resolveSubscriptionsSchedule(data, prefs?.subscriptionSchedule || {});
+  const presupuesto = basePresupuesto.map((item, idx) => {
+    const isSub = isSubscriptionBudgetItem(item);
+    const subItems = isSub && resolvedSubs.length > 0
+      ? resolvedSubs.map((s, sIdx) => normalizeScenarioSubItem({ ...s, activo: true }, sIdx))
+      : undefined;
+    const monto = subItems && subItems.length > 0
+      ? round2(subItems.reduce((acc, s) => acc + s.monto, 0))
+      : toNumber(item.tope);
+    const out = {
+      id: `item_${idx}_${Date.now()}`,
+      grupo: item.grupo || 'Otros',
+      concepto: item.concepto || 'Concepto',
+      categoriaTx: item.categoriaTx || item.concepto || 'Concepto',
+      monto,
+      quincena: resolveConceptQuincena(item, prefs.budgetSchedule, prefs.fixedSchedule),
+      activo: true,
+      notas: item.notas || ''
+    };
+    if (subItems) out.subItems = subItems;
+    return out;
+  });
 
   return {
     id: `scen_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,

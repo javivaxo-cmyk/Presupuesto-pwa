@@ -462,6 +462,63 @@ export function renderDashboardView(container, state, uiState, handlers) {
             } else if (isAtLimit) {
               pillText = 'Al límite';
             }
+
+            const budgetSubHtml = Array.isArray(b.subItems) && b.subItems.length > 0
+              ? `
+                <div class="budget-sub-list">
+                  ${b.subItems.map((sub) => {
+                    const otherQ = isBudgetQ && (
+                      (state.selectedQuincena.q === 1 && sub.quincena === 'Q2') ||
+                      (state.selectedQuincena.q === 2 && sub.quincena === 'Q1')
+                    );
+                    const subSpent = isBudgetQ ? sub.gastoQuincena : sub.gastoMes;
+                    const subCap = isBudgetQ ? sub.topeQuincena : sub.topeMes;
+                    const subDisp = isBudgetQ ? sub.disponibleQuincena : sub.disponibleMes;
+
+                    let sDot = 'pending';
+                    let sPillCls = 'warn';
+                    let sPillTxt = `Restan ${formatMXN(subDisp, { decimals: 0 })}`;
+                    let sSubLine = `Gastado ${formatMXN(subSpent, { decimals: 0 })} · Tope ${formatMXN(subCap, { decimals: 0 })}`;
+
+                    if (otherQ && subSpent <= 0.01) {
+                      sDot = 'info';
+                      sPillCls = 'info';
+                      sPillTxt = `Prog. ${formatQuincenaTag(sub.quincena)} (${formatMXN(sub.topeMes, { decimals: 0 })})`;
+                      sSubLine = `Programada en ${formatQuincenaTag(sub.quincena)}`;
+                    } else if (subDisp < -0.01) {
+                      sDot = 'danger';
+                      sPillCls = 'danger';
+                      sPillTxt = `Exced. +${formatMXN(Math.abs(subDisp), { decimals: 0 })}`;
+                    } else if (subCap > 0 && subDisp <= 0.01) {
+                      sDot = 'ok';
+                      sPillCls = 'ok';
+                      sPillTxt = 'Cubierto';
+                    } else if (!isBudgetQ && subSpent <= 0.01) {
+                      sDot = 'pending';
+                      sPillCls = 'warn';
+                      sPillTxt = `Pend. ${formatMXN(subDisp, { decimals: 0 })}`;
+                    }
+
+                    return `
+                      <div class="budget-sub-row">
+                        <div class="budget-ledger-left">
+                          <span class="status-dot ${sDot === 'info' ? 'danger' : sDot}" style="${sDot === 'info' ? 'background:var(--info);box-shadow:0 0 8px rgba(86,204,242,0.65);' : ''}"></span>
+                          <div style="min-width:0;">
+                            <div class="budget-sub-name">
+                              ${escapeHtml(sub.nombre)}
+                              <span class="q-tag">${escapeHtml(formatQuincenaTag(sub.quincena))}</span>
+                            </div>
+                            <div class="budget-ledger-sub tabular">${escapeHtml(sSubLine)}</div>
+                          </div>
+                        </div>
+                        <span class="budget-rem-pill tabular ${sPillCls}">${escapeHtml(sPillTxt)}</span>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              `
+              : '';
+
             return `
               <div class="budget-ledger-row">
                 <div class="budget-ledger-left">
@@ -478,6 +535,7 @@ export function renderDashboardView(container, state, uiState, handlers) {
                 </div>
                 <span class="budget-rem-pill tabular ${pillCls}">${escapeHtml(pillText)}</span>
               </div>
+              ${budgetSubHtml}
             `;
           }).join('')}
       </div>
