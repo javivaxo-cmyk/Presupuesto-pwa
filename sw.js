@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifeos-finanzas-v12';
+const CACHE_NAME = 'lifeos-finanzas-v13';
 const APP_SHELL = [
   './',
   './index.html',

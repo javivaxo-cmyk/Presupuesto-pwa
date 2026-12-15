@@ -595,10 +595,10 @@ button:focus-visible {
   position: sticky;
   top: 0;
   z-index: 20;
-  padding-top: calc(env(safe-area-inset-top, 12px) + 10px);
-  padding-left: 16px;
-  padding-right: 16px;
-  padding-bottom: 12px;
+  padding-top: calc(env(safe-area-inset-top, 6px) + 4px);
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-bottom: 8px;
   background-color: var(--glass-dock);
   background-image: var(--frost-grain);
   backdrop-filter: blur(32px) saturate(190%);
@@ -608,22 +608,30 @@ button:focus-visible {
 }
 
 .header-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 74px;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 6px;
 }
 
 .brand-wrap {
+  grid-column: 2;
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  text-align: center;
   min-width: 0;
+}
+
+.brand-wrap > div {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .brand-title {
   margin: 0;
-  font-size: 17.5px;
+  font-size: 15.5px;
+  line-height: 1.15;
   font-weight: 800;
   letter-spacing: -0.025em;
   color: var(--text);
@@ -632,7 +640,8 @@ button:focus-visible {
 
 .sync-meta {
   margin: 1px 0 0;
-  font-size: 11.5px;
+  font-size: 10.5px;
+  line-height: 1.15;
   font-weight: 600;
   color: var(--text-muted);
   white-space: nowrap;
@@ -641,15 +650,17 @@ button:focus-visible {
 }
 
 .header-actions {
+  grid-column: 3;
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .icon-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 14px;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -674,8 +685,8 @@ button:focus-visible {
 }
 
 .icon-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
 .icon-btn.spinning svg {
@@ -689,22 +700,22 @@ button:focus-visible {
 
 /* Barra selector de quincena (Pozo traslúcido Tier -1 con cápsulas de cristal encima) */
 .quincena-bar {
-  margin-top: 12px;
+  margin-top: 7px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
   background: var(--glass-recessed);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 4px;
+  border-radius: 14px;
+  padding: 3px;
   box-shadow: var(--well-shadow);
 }
 
 .q-nav-btn {
-  width: 38px;
-  height: 38px;
-  border-radius: 13px;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -726,19 +737,19 @@ button:focus-visible {
 }
 
 .q-nav-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
 .q-center-pill {
   flex: 1;
-  min-height: 38px;
+  min-height: 32px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  border-radius: 13px;
-  padding: 3px 10px;
+  border-radius: 10px;
+  padding: 2px 8px;
   background-image: var(--glass-layer-grad);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-layer);
@@ -754,14 +765,16 @@ button:focus-visible {
 }
 
 .q-title {
-  font-size: 13.5px;
+  font-size: 12.5px;
+  line-height: 1.15;
   font-weight: 800;
   color: var(--text);
   letter-spacing: -0.01em;
 }
 
 .q-subtitle {
-  font-size: 11px;
+  font-size: 10px;
+  line-height: 1.15;
   font-weight: 600;
   color: var(--text-muted);
 }
