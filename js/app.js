@@ -28,6 +28,13 @@ import { escapeHtml, renderDashboardView } from './ui-dashboard.js';
 import { renderCardsView } from './ui-cards.js';
 import { renderScenariosView } from './ui-scenarios.js';
 import { renderTransactionsView } from './ui-transactions.js';
+import {
+  createMotionController,
+  requestMotionPermission,
+  requiresIosMotionPermission
+} from './motion.js';
+
+const motionController = createMotionController();
 
 const appState = {
   tab: 'inicio',
@@ -268,6 +275,13 @@ function renderSettingsBody() {
           <button type="button" class="seg-btn ${prefs.theme === val ? 'active' : ''}" data-theme-opt="${val}" style="flex:1;">${lbl}</button>
         `).join('')}
       </div>
+      <div class="sched-row" style="padding-top:10px;border-top:1px solid var(--border);">
+        <div style="min-width:0;">
+          <div style="font-weight:700;">Movimiento 3D (giroscopio)</div>
+          <div class="help-text">${prefs.motion ? 'Activo · inclina tu teléfono' : (requiresIosMotionPermission() ? 'Reflejo de luz y profundidad al inclinar (solicita permiso en iOS)' : 'Reflejo de luz y profundidad al inclinar')}</div>
+        </div>
+        <button type="button" class="switch-btn ${prefs.motion ? 'on' : ''}" id="toggle-motion" aria-label="Activar o desactivar movimiento 3D" aria-pressed="${prefs.motion ? 'true' : 'false'}"></button>
+      </div>
     </section>
 
     <section class="settings-section">
@@ -331,6 +345,29 @@ function renderSettingsBody() {
     });
   });
 
+  dom.settingsBody.querySelector('#toggle-motion')?.addEventListener('click', async () => {
+    if (!appState.prefs.motion) {
+      const perm = await requestMotionPermission();
+      if (perm !== 'granted') {
+        appState.prefs.motion = false;
+        savePrefs(appState.prefs);
+        showToast('Permiso de movimiento denegado en el navegador', true);
+        renderSettingsBody();
+        return;
+      }
+      appState.prefs.motion = true;
+      savePrefs(appState.prefs);
+      motionController.start();
+      showToast('Movimiento 3D activado');
+    } else {
+      appState.prefs.motion = false;
+      savePrefs(appState.prefs);
+      motionController.stop();
+      showToast('Movimiento 3D desactivado');
+    }
+    renderSettingsBody();
+  });
+
   dom.settingsBody.querySelector('#btn-cfg-goto-scenarios')?.addEventListener('click', () => {
     closeSettings();
     switchTab('escenarios');
@@ -386,6 +423,9 @@ function bootstrap() {
   }
 
   applyTheme(appState.prefs.theme);
+  if (appState.prefs.motion) {
+    motionController.start();
+  }
 
   const cached = loadCachedPayload();
   if (appState.config.mode === 'live' && cached?.payload) {

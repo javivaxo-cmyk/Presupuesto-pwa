@@ -5,6 +5,12 @@
 
 :root,
 :root[data-theme="aurora"] {
+  --tilt-x: 0;
+  --tilt-y: 0;
+  --tilt-angle: 135deg;
+  --sheen-x: 50%;
+  --sheen-y: 18%;
+
   --bg: #070B18;
   --bg-deep: #040711;
   --option-bg: #0D1429;
@@ -32,14 +38,14 @@
   --border: rgba(255, 255, 255, 0.16);
   --border-strong: rgba(255, 255, 255, 0.28);
   --specular-rim: linear-gradient(
-    135deg,
+    var(--tilt-angle, 135deg),
     rgba(255, 255, 255, 0.62) 0%,
     rgba(255, 255, 255, 0.14) 36%,
     rgba(125, 211, 252, 0.10) 64%,
     rgba(255, 255, 255, 0.36) 100%
   );
   --specular-rim-hero: linear-gradient(
-    135deg,
+    var(--tilt-angle, 135deg),
     rgba(255, 255, 255, 0.80) 0%,
     rgba(186, 230, 253, 0.20) 36%,
     rgba(167, 139, 250, 0.18) 66%,
@@ -171,14 +177,14 @@
   --border: rgba(255, 242, 224, 0.18);
   --border-strong: rgba(255, 242, 224, 0.30);
   --specular-rim: linear-gradient(
-    135deg,
+    var(--tilt-angle, 135deg),
     rgba(255, 250, 240, 0.65) 0%,
     rgba(255, 242, 224, 0.14) 38%,
     rgba(253, 224, 165, 0.12) 66%,
     rgba(255, 245, 230, 0.36) 100%
   );
   --specular-rim-hero: linear-gradient(
-    135deg,
+    var(--tilt-angle, 135deg),
     rgba(255, 252, 244, 0.82) 0%,
     rgba(253, 230, 138, 0.24) 38%,
     rgba(251, 146, 60, 0.20) 68%,
@@ -261,14 +267,14 @@
   --border: rgba(255, 255, 255, 0.72);
   --border-strong: rgba(255, 255, 255, 0.92);
   --specular-rim: linear-gradient(
-    135deg,
+    var(--tilt-angle, 135deg),
     rgba(255, 255, 255, 0.98) 0%,
     rgba(255, 255, 255, 0.48) 42%,
     rgba(186, 230, 253, 0.45) 70%,
     rgba(255, 255, 255, 0.85) 100%
   );
   --specular-rim-hero: linear-gradient(
-    135deg,
+    var(--tilt-angle, 135deg),
     #FFFFFF 0%,
     rgba(186, 230, 253, 0.62) 40%,
     rgba(199, 210, 254, 0.56) 72%,
@@ -445,6 +451,10 @@ button:focus-visible {
   pointer-events: none;
 }
 
+:root[data-motion="on"] .velvet-orb {
+  will-change: transform;
+}
+
 /* Esferas Aurora (por defecto) */
 .velvet-orb.orb-cyan {
   width: 310px;
@@ -454,6 +464,7 @@ button:focus-visible {
   background: radial-gradient(circle at 35% 35%, #7DD3FC 0%, #2563EB 44%, #1E1B4B 82%, transparent 100%);
   filter: blur(26px);
   opacity: 0.56;
+  transform: translate3d(calc(var(--tilt-x, 0) * -22px), calc(var(--tilt-y, 0) * -18px), 0);
 }
 
 .velvet-orb.orb-aqua {
@@ -464,6 +475,7 @@ button:focus-visible {
   background: radial-gradient(circle at 32% 32%, #C4B5FD 0%, #7C3AED 44%, #3B0764 82%, transparent 100%);
   filter: blur(28px);
   opacity: 0.52;
+  transform: translate3d(calc(var(--tilt-x, 0) * 26px), calc(var(--tilt-y, 0) * -20px), 0);
 }
 
 .velvet-orb.orb-mint {
@@ -474,6 +486,7 @@ button:focus-visible {
   background: radial-gradient(circle at 38% 32%, #5EEAD4 0%, #0D9488 44%, #064E3B 82%, transparent 100%);
   filter: blur(30px);
   opacity: 0.44;
+  transform: translate3d(calc(var(--tilt-x, 0) * -18px), calc(var(--tilt-y, 0) * 22px), 0);
 }
 
 .velvet-orb.orb-pearl {
@@ -485,6 +498,7 @@ button:focus-visible {
   box-shadow: 0 20px 50px rgba(37, 99, 235, 0.36);
   filter: blur(12px);
   opacity: 0.48;
+  transform: translate3d(calc(var(--tilt-x, 0) * 30px), calc(var(--tilt-y, 0) * 24px), 0);
 }
 
 .velvet-orb.orb-stone {
@@ -495,6 +509,7 @@ button:focus-visible {
   background: radial-gradient(circle at 32% 28%, #DDD6FE 0%, #7C3AED 46%, #1E1B4B 86%, transparent 100%);
   filter: blur(22px);
   opacity: 0.46;
+  transform: translate3d(calc(var(--tilt-x, 0) * -24px), calc(var(--tilt-y, 0) * 16px), 0);
 }
 
 /* Esferas Ámbar */
@@ -1024,13 +1039,19 @@ button:focus-visible {
   inset: 0;
   pointer-events: none;
   border-radius: inherit;
-  background: linear-gradient(
-    118deg,
-    rgba(255, 255, 255, 0.18) 0%,
-    rgba(255, 255, 255, 0.03) 34%,
-    transparent 54%,
-    rgba(255, 255, 255, 0.07) 100%
-  );
+  background:
+    radial-gradient(
+      65% 55% at var(--sheen-x, 50%) var(--sheen-y, 18%),
+      rgba(255, 255, 255, 0.16) 0%,
+      transparent 72%
+    ),
+    linear-gradient(
+      118deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.03) 34%,
+      transparent 54%,
+      rgba(255, 255, 255, 0.07) 100%
+    );
   z-index: 1;
 }
 
@@ -1289,6 +1310,7 @@ button:focus-visible {
     transparent 76%
   );
   filter: blur(11px);
+  translate: calc(var(--tilt-x, 0) * -4px) calc(var(--tilt-y, 0) * -3px);
   animation: moodLedPulse 3.8s ease-in-out infinite;
   transition: filter 0.25s ease, opacity 0.25s ease;
 }
@@ -1336,7 +1358,7 @@ button:focus-visible {
   border-radius: 50%;
   padding: 1px;
   background: linear-gradient(
-    140deg,
+    var(--tilt-angle, 140deg),
     rgba(255, 255, 255, 0.85) 0%,
     rgba(255, 255, 255, 0.20) 42%,
     var(--mood-led-soft) 100%
@@ -1357,7 +1379,7 @@ button:focus-visible {
   height: 12px;
   border-radius: 50%;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.52) 0%, transparent 100%);
-  transform: rotate(-22deg);
+  transform: translate3d(calc(var(--tilt-x, 0) * 4px), calc(var(--tilt-y, 0) * 3px), 0) rotate(-22deg);
   pointer-events: none;
 }
 
@@ -1449,6 +1471,10 @@ button:focus-visible {
   }
   .mood-led {
     opacity: 0.62;
+    translate: 0 0;
+  }
+  .velvet-orb {
+    transform: none !important;
   }
 }
 

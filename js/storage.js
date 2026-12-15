@@ -67,6 +67,7 @@ export function loadPrefs() {
     const parsed = raw ? JSON.parse(raw) : {};
     return {
       theme: ['aurora', 'ambar', 'glaciar'].includes(parsed.theme) ? parsed.theme : 'aurora',
+      motion: Boolean(parsed.motion),
       fixedSchedule: {
         ...DEFAULT_FIXED_SCHEDULE,
         ...(parsed.fixedSchedule || {})
@@ -81,6 +82,7 @@ export function loadPrefs() {
   } catch {
     return {
       theme: 'aurora',
+      motion: false,
       fixedSchedule: { ...DEFAULT_FIXED_SCHEDULE },
       budgetSchedule: {},
       subscriptionSchedule: {}
