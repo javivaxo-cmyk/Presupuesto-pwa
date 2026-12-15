@@ -1,16 +1,25 @@
 /**
  * Controlador de reactividad 3D al movimiento del dispositivo (giroscopio +
  * acelerómetro en iOS/Android con respaldo de puntero en escritorio).
- * Modula variables CSS de iluminación especular, destello, inclinación 3D y parallax.
+ * Optimizado para 60fps: actualiza únicamente variables CSS usadas en `transform`
+ * dentro de `.velvet-ambient` y `#view-root` (cero repintados de gradientes/máscaras),
+ * aplica zona muerta anti-temblor y pausa automáticamente durante el scroll.
  */
 
 const MAX_TILT_DEG = 18;
 const MAX_ACCEL_G = 0.42;
 const LERP_FACTOR = 0.16;
-const SETTLE_EPSILON = 0.001;
+const SETTLE_EPSILON = 0.004;
+const DEADZONE = 0.015;
+const FRAME_INTERVAL_MS = 28;
+const SCROLL_RESUME_MS = 140;
 
 function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
+}
+
+function applyDeadzone(delta, zone) {
+  return Math.abs(delta) < zone ? 0 : delta;
 }
 
 /**
@@ -62,12 +71,21 @@ export function createMotionController() {
   let x = 0;
   let y = 0;
   let rafId = 0;
+  let lastPaintAt = 0;
+  let isScrolling = false;
+  let scrollTimer = 0;
   const listeners = new Set();
 
   const root = document.documentElement;
   const reducedMotionQuery = typeof window !== 'undefined' && window.matchMedia
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
     : null;
+
+  function getMotionTargets() {
+    const ambient = document.querySelector('.velvet-ambient');
+    const viewRoot = document.getElementById('view-root');
+    return [ambient, viewRoot].filter(Boolean);
+  }
 
   function notifyStatus() {
     const status = getStatus();
@@ -81,14 +99,17 @@ export function createMotionController() {
   }
 
   function applyVars(nx, ny) {
-    const angle = 135 + nx * 95 + ny * 65;
-    const sheenX = 50 + nx * 46;
-    const sheenY = 30 + ny * 44;
-    root.style.setProperty('--tilt-x', nx.toFixed(4));
-    root.style.setProperty('--tilt-y', ny.toFixed(4));
-    root.style.setProperty('--tilt-angle', `${angle.toFixed(1)}deg`);
-    root.style.setProperty('--sheen-x', `${sheenX.toFixed(1)}%`);
-    root.style.setProperty('--sheen-y', `${sheenY.toFixed(1)}%`);
+    const sheenTx = `${(nx * 56).toFixed(1)}px`;
+    const sheenTy = `${(ny * 42).toFixed(1)}px`;
+    const tiltX = nx.toFixed(4);
+    const tiltY = ny.toFixed(4);
+
+    for (const el of getMotionTargets()) {
+      el.style.setProperty('--tilt-x', tiltX);
+      el.style.setProperty('--tilt-y', tiltY);
+      el.style.setProperty('--sheen-tx', sheenTx);
+      el.style.setProperty('--sheen-ty', sheenTy);
+    }
   }
 
   function resetVars() {
@@ -96,11 +117,12 @@ export function createMotionController() {
     ty = 0;
     x = 0;
     y = 0;
-    root.style.setProperty('--tilt-x', '0');
-    root.style.setProperty('--tilt-y', '0');
-    root.style.setProperty('--tilt-angle', '135deg');
-    root.style.setProperty('--sheen-x', '50%');
-    root.style.setProperty('--sheen-y', '30%');
+    for (const el of getMotionTargets()) {
+      el.style.setProperty('--tilt-x', '0');
+      el.style.setProperty('--tilt-y', '0');
+      el.style.setProperty('--sheen-tx', '0px');
+      el.style.setProperty('--sheen-ty', '0px');
+    }
   }
 
   function resetBaselines() {
@@ -117,9 +139,15 @@ export function createMotionController() {
     }
   }
 
-  function tick() {
+  function tick(now) {
     rafId = 0;
-    if (!active || document.hidden || reducedMotionQuery?.matches) return;
+    if (!active || isScrolling || document.hidden || reducedMotionQuery?.matches) return;
+
+    if (now - lastPaintAt < FRAME_INTERVAL_MS) {
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+    lastPaintAt = now;
 
     x += (tx - x) * LERP_FACTOR;
     y += (ty - y) * LERP_FACTOR;
@@ -136,13 +164,13 @@ export function createMotionController() {
   }
 
   function scheduleTick() {
-    if (!rafId && active && !document.hidden && !reducedMotionQuery?.matches) {
+    if (!rafId && active && !isScrolling && !document.hidden && !reducedMotionQuery?.matches) {
       rafId = requestAnimationFrame(tick);
     }
   }
 
   function handleOrientation(e) {
-    if (!active || document.hidden || reducedMotionQuery?.matches) return;
+    if (!active || isScrolling || document.hidden || reducedMotionQuery?.matches) return;
     if (typeof e.beta !== 'number' || typeof e.gamma !== 'number' || Number.isNaN(e.beta) || Number.isNaN(e.gamma)) {
       return;
     }
@@ -159,14 +187,18 @@ export function createMotionController() {
     const dGamma = clamp(e.gamma - baseGamma, -MAX_TILT_DEG, MAX_TILT_DEG);
     const dBeta = clamp(e.beta - baseBeta, -MAX_TILT_DEG, MAX_TILT_DEG);
 
-    tx = dGamma / MAX_TILT_DEG;
-    ty = dBeta / MAX_TILT_DEG;
-    scheduleTick();
+    const nextTx = applyDeadzone(dGamma / MAX_TILT_DEG, DEADZONE);
+    const nextTy = applyDeadzone(dBeta / MAX_TILT_DEG, DEADZONE);
+    if (Math.abs(nextTx - tx) > DEADZONE || Math.abs(nextTy - ty) > DEADZONE) {
+      tx = nextTx;
+      ty = nextTy;
+      scheduleTick();
+    }
     if (firstSignal) notifyStatus();
   }
 
   function handleDeviceMotion(e) {
-    if (!active || hasGyro || document.hidden || reducedMotionQuery?.matches) return;
+    if (!active || hasGyro || isScrolling || document.hidden || reducedMotionQuery?.matches) return;
     const acc = e.accelerationIncludingGravity;
     if (!acc || typeof acc.x !== 'number' || typeof acc.y !== 'number' || Number.isNaN(acc.x) || Number.isNaN(acc.y)) {
       return;
@@ -184,14 +216,18 @@ export function createMotionController() {
       baseAy = gy;
     }
 
-    tx = clamp((gx - baseAx) / MAX_ACCEL_G, -1, 1);
-    ty = clamp((-(gy - baseAy)) / MAX_ACCEL_G, -1, 1);
-    scheduleTick();
+    const nextTx = applyDeadzone(clamp((gx - baseAx) / MAX_ACCEL_G, -1, 1), DEADZONE);
+    const nextTy = applyDeadzone(clamp((-(gy - baseAy)) / MAX_ACCEL_G, -1, 1), DEADZONE);
+    if (Math.abs(nextTx - tx) > DEADZONE || Math.abs(nextTy - ty) > DEADZONE) {
+      tx = nextTx;
+      ty = nextTy;
+      scheduleTick();
+    }
     if (firstSignal) notifyStatus();
   }
 
   function handlePointerMove(e) {
-    if (!active || hasGyro || hasAccel || document.hidden || reducedMotionQuery?.matches) return;
+    if (!active || hasGyro || hasAccel || isScrolling || document.hidden || reducedMotionQuery?.matches) return;
     if (e.pointerType !== 'mouse') return;
 
     const firstSignal = source !== 'pointer';
@@ -202,6 +238,17 @@ export function createMotionController() {
     ty = clamp(((e.clientY / vh) - 0.5) * 1.8, -0.9, 0.9);
     scheduleTick();
     if (firstSignal) notifyStatus();
+  }
+
+  function handleScroll() {
+    if (!active) return;
+    isScrolling = true;
+    stopRaf();
+    if (scrollTimer) clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      isScrolling = false;
+      scheduleTick();
+    }, SCROLL_RESUME_MS);
   }
 
   function handleVisibilityChange() {
@@ -240,12 +287,14 @@ export function createMotionController() {
     source = 'none';
     hasGyro = false;
     hasAccel = false;
+    isScrolling = false;
     resetBaselines();
     root.setAttribute('data-motion', 'on');
 
     window.addEventListener('deviceorientation', handleOrientation, true);
     window.addEventListener('devicemotion', handleDeviceMotion, true);
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('scroll', handleScroll, { passive: true });
     document.addEventListener('visibilitychange', handleVisibilityChange);
     reducedMotionQuery?.addEventListener?.('change', handleReducedMotionChange);
     notifyStatus();
@@ -261,6 +310,11 @@ export function createMotionController() {
     source = 'none';
     hasGyro = false;
     hasAccel = false;
+    isScrolling = false;
+    if (scrollTimer) {
+      clearTimeout(scrollTimer);
+      scrollTimer = 0;
+    }
     resetBaselines();
     stopRaf();
     root.removeAttribute('data-motion');
@@ -269,6 +323,7 @@ export function createMotionController() {
     window.removeEventListener('deviceorientation', handleOrientation, true);
     window.removeEventListener('devicemotion', handleDeviceMotion, true);
     window.removeEventListener('pointermove', handlePointerMove);
+    window.removeEventListener('scroll', handleScroll);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     reducedMotionQuery?.removeEventListener?.('change', handleReducedMotionChange);
     notifyStatus();
