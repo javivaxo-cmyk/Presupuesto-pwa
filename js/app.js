@@ -36,6 +36,26 @@ import {
 
 const motionController = createMotionController();
 
+function getMotionHintText(isEnabled) {
+  if (!isEnabled) {
+    return requiresIosMotionPermission()
+      ? 'Reflejo de luz y profundidad al inclinar (solicita permiso en iOS)'
+      : 'Reflejo de luz y profundidad al inclinar';
+  }
+  const st = motionController.getStatus();
+  if (st.source === 'gyro') return 'Activo · giroscopio en vivo';
+  if (st.source === 'accel') return 'Activo · acelerómetro en vivo';
+  if (st.source === 'pointer') return 'Activo · vista previa con cursor';
+  return requiresIosMotionPermission()
+    ? 'Activo · inclina tu teléfono (si no responde tras reabrir iOS, toca Reactivar)'
+    : 'Activo · inclina tu teléfono';
+}
+
+motionController.onStatusChange(() => {
+  const el = dom.settingsBody?.querySelector('#motion-status-hint');
+  if (el) el.textContent = getMotionHintText(Boolean(appState.prefs.motion));
+});
+
 const appState = {
   tab: 'inicio',
   config: loadConfig(),
@@ -275,10 +295,13 @@ function renderSettingsBody() {
           <button type="button" class="seg-btn ${prefs.theme === val ? 'active' : ''}" data-theme-opt="${val}" style="flex:1;">${lbl}</button>
         `).join('')}
       </div>
-      <div class="sched-row" style="padding-top:10px;border-top:1px solid var(--border);">
+      <div class="sched-row" style="padding-top:10px;border-top:1px solid var(--border);align-items:flex-start;">
         <div style="min-width:0;">
           <div style="font-weight:700;">Movimiento 3D (giroscopio)</div>
-          <div class="help-text">${prefs.motion ? 'Activo · inclina tu teléfono' : (requiresIosMotionPermission() ? 'Reflejo de luz y profundidad al inclinar (solicita permiso en iOS)' : 'Reflejo de luz y profundidad al inclinar')}</div>
+          <div class="help-text" id="motion-status-hint">${escapeHtml(getMotionHintText(Boolean(prefs.motion)))}</div>
+          ${prefs.motion ? `
+            <button type="button" class="btn-pill" id="btn-recalibrate-motion" style="margin-top:8px;min-height:30px;padding:4px 11px;font-size:11.5px;">Calibrar / Reactivar</button>
+          ` : ''}
         </div>
         <button type="button" class="switch-btn ${prefs.motion ? 'on' : ''}" id="toggle-motion" aria-label="Activar o desactivar movimiento 3D" aria-pressed="${prefs.motion ? 'true' : 'false'}"></button>
       </div>
@@ -365,6 +388,21 @@ function renderSettingsBody() {
       motionController.stop();
       showToast('Movimiento 3D desactivado');
     }
+    renderSettingsBody();
+  });
+
+  dom.settingsBody.querySelector('#btn-recalibrate-motion')?.addEventListener('click', async () => {
+    const perm = await requestMotionPermission();
+    if (perm !== 'granted') {
+      showToast('Permiso de movimiento denegado en el navegador', true);
+      return;
+    }
+    if (!motionController.isActive()) {
+      motionController.start();
+    } else {
+      motionController.recalibrate();
+    }
+    showToast('Sensor recalibrado');
     renderSettingsBody();
   });
 

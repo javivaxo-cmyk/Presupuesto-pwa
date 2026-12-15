@@ -1,13 +1,13 @@
 /**
- * Controlador de reactividad 3D al movimiento del dispositivo (giroscopio en móvil
- * con respaldo sutil de puntero en escritorio). Modula únicamente variables CSS
- * de iluminación especular y profundidad en el cristal esmerilado.
+ * Controlador de reactividad 3D al movimiento del dispositivo (giroscopio +
+ * acelerómetro en iOS/Android con respaldo de puntero en escritorio).
+ * Modula variables CSS de iluminación especular, destello, inclinación 3D y parallax.
  */
 
-const MAX_TILT_DEG = 26;
-const LERP_FACTOR = 0.11;
+const MAX_TILT_DEG = 18;
+const MAX_ACCEL_G = 0.42;
+const LERP_FACTOR = 0.16;
 const SETTLE_EPSILON = 0.001;
-const BASELINE_DRIFT = 0.0025;
 
 function clamp(val, min, max) {
   return Math.min(max, Math.max(min, val));
@@ -18,20 +18,31 @@ function clamp(val, min, max) {
  */
 export function requiresIosMotionPermission() {
   return (
-    typeof DeviceOrientationEvent !== 'undefined' &&
-    typeof DeviceOrientationEvent.requestPermission === 'function'
+    (typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function') ||
+    (typeof DeviceMotionEvent !== 'undefined' &&
+      typeof DeviceMotionEvent.requestPermission === 'function')
   );
 }
 
 /**
- * Solicita permiso de movimiento/orientación (debe invocarse directamente en un evento click).
+ * Solicita permisos de orientación y movimiento (debe invocarse directamente en un evento click).
  * @returns {Promise<'granted'|'denied'>}
  */
 export async function requestMotionPermission() {
-  if (!requiresIosMotionPermission()) return 'granted';
+  const requests = [];
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    requests.push(DeviceOrientationEvent.requestPermission());
+  }
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    requests.push(DeviceMotionEvent.requestPermission());
+  }
+  if (requests.length === 0) return 'granted';
+
   try {
-    const res = await DeviceOrientationEvent.requestPermission();
-    return res === 'granted' ? 'granted' : 'denied';
+    const results = await Promise.allSettled(requests);
+    const anyGranted = results.some((r) => r.status === 'fulfilled' && r.value === 'granted');
+    return anyGranted ? 'granted' : 'denied';
   } catch {
     return 'denied';
   }
@@ -41,23 +52,38 @@ export function createMotionController() {
   let active = false;
   let source = 'none';
   let hasGyro = false;
+  let hasAccel = false;
   let baseBeta = null;
   let baseGamma = null;
+  let baseAx = null;
+  let baseAy = null;
   let tx = 0;
   let ty = 0;
   let x = 0;
   let y = 0;
   let rafId = 0;
+  const listeners = new Set();
 
   const root = document.documentElement;
   const reducedMotionQuery = typeof window !== 'undefined' && window.matchMedia
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
     : null;
 
+  function notifyStatus() {
+    const status = getStatus();
+    for (const cb of listeners) {
+      try {
+        cb(status);
+      } catch {
+        // Ignorar errores de observadores
+      }
+    }
+  }
+
   function applyVars(nx, ny) {
-    const angle = 135 + nx * 42 + ny * 24;
-    const sheenX = 50 + nx * 34;
-    const sheenY = 18 + ny * 26;
+    const angle = 135 + nx * 95 + ny * 65;
+    const sheenX = 50 + nx * 46;
+    const sheenY = 30 + ny * 44;
     root.style.setProperty('--tilt-x', nx.toFixed(4));
     root.style.setProperty('--tilt-y', ny.toFixed(4));
     root.style.setProperty('--tilt-angle', `${angle.toFixed(1)}deg`);
@@ -74,7 +100,14 @@ export function createMotionController() {
     root.style.setProperty('--tilt-y', '0');
     root.style.setProperty('--tilt-angle', '135deg');
     root.style.setProperty('--sheen-x', '50%');
-    root.style.setProperty('--sheen-y', '18%');
+    root.style.setProperty('--sheen-y', '30%');
+  }
+
+  function resetBaselines() {
+    baseBeta = null;
+    baseGamma = null;
+    baseAx = null;
+    baseAy = null;
   }
 
   function stopRaf() {
@@ -114,15 +147,13 @@ export function createMotionController() {
       return;
     }
 
+    const firstSignal = !hasGyro;
     hasGyro = true;
     source = 'gyro';
 
     if (baseBeta === null || baseGamma === null) {
       baseBeta = e.beta;
       baseGamma = e.gamma;
-    } else {
-      baseBeta += (e.beta - baseBeta) * BASELINE_DRIFT;
-      baseGamma += (e.gamma - baseGamma) * BASELINE_DRIFT;
     }
 
     const dGamma = clamp(e.gamma - baseGamma, -MAX_TILT_DEG, MAX_TILT_DEG);
@@ -131,18 +162,46 @@ export function createMotionController() {
     tx = dGamma / MAX_TILT_DEG;
     ty = dBeta / MAX_TILT_DEG;
     scheduleTick();
+    if (firstSignal) notifyStatus();
+  }
+
+  function handleDeviceMotion(e) {
+    if (!active || hasGyro || document.hidden || reducedMotionQuery?.matches) return;
+    const acc = e.accelerationIncludingGravity;
+    if (!acc || typeof acc.x !== 'number' || typeof acc.y !== 'number' || Number.isNaN(acc.x) || Number.isNaN(acc.y)) {
+      return;
+    }
+
+    const firstSignal = !hasAccel;
+    hasAccel = true;
+    source = 'accel';
+
+    const gx = acc.x / 9.81;
+    const gy = acc.y / 9.81;
+
+    if (baseAx === null || baseAy === null) {
+      baseAx = gx;
+      baseAy = gy;
+    }
+
+    tx = clamp((gx - baseAx) / MAX_ACCEL_G, -1, 1);
+    ty = clamp((-(gy - baseAy)) / MAX_ACCEL_G, -1, 1);
+    scheduleTick();
+    if (firstSignal) notifyStatus();
   }
 
   function handlePointerMove(e) {
-    if (!active || hasGyro || document.hidden || reducedMotionQuery?.matches) return;
+    if (!active || hasGyro || hasAccel || document.hidden || reducedMotionQuery?.matches) return;
     if (e.pointerType !== 'mouse') return;
 
+    const firstSignal = source !== 'pointer';
     const vw = window.innerWidth || 1;
     const vh = window.innerHeight || 1;
     source = 'pointer';
-    tx = clamp(((e.clientX / vw) - 0.5) * 1.7, -0.85, 0.85);
-    ty = clamp(((e.clientY / vh) - 0.5) * 1.7, -0.85, 0.85);
+    tx = clamp(((e.clientX / vw) - 0.5) * 1.8, -0.9, 0.9);
+    ty = clamp(((e.clientY / vh) - 0.5) * 1.8, -0.9, 0.9);
     scheduleTick();
+    if (firstSignal) notifyStatus();
   }
 
   function handleVisibilityChange() {
@@ -150,8 +209,7 @@ export function createMotionController() {
     if (document.hidden) {
       stopRaf();
     } else {
-      baseBeta = null;
-      baseGamma = null;
+      resetBaselines();
       scheduleTick();
     }
   }
@@ -161,6 +219,14 @@ export function createMotionController() {
       stopRaf();
       resetVars();
     }
+  }
+
+  function recalibrate() {
+    resetBaselines();
+    tx = 0;
+    ty = 0;
+    scheduleTick();
+    notifyStatus();
   }
 
   function start() {
@@ -173,14 +239,16 @@ export function createMotionController() {
     active = true;
     source = 'none';
     hasGyro = false;
-    baseBeta = null;
-    baseGamma = null;
+    hasAccel = false;
+    resetBaselines();
     root.setAttribute('data-motion', 'on');
 
     window.addEventListener('deviceorientation', handleOrientation, true);
+    window.addEventListener('devicemotion', handleDeviceMotion, true);
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     document.addEventListener('visibilitychange', handleVisibilityChange);
     reducedMotionQuery?.addEventListener?.('change', handleReducedMotionChange);
+    notifyStatus();
   }
 
   function stop() {
@@ -192,22 +260,41 @@ export function createMotionController() {
     active = false;
     source = 'none';
     hasGyro = false;
-    baseBeta = null;
-    baseGamma = null;
+    hasAccel = false;
+    resetBaselines();
     stopRaf();
     root.removeAttribute('data-motion');
     resetVars();
 
     window.removeEventListener('deviceorientation', handleOrientation, true);
+    window.removeEventListener('devicemotion', handleDeviceMotion, true);
     window.removeEventListener('pointermove', handlePointerMove);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     reducedMotionQuery?.removeEventListener?.('change', handleReducedMotionChange);
+    notifyStatus();
+  }
+
+  function getStatus() {
+    return {
+      active,
+      source,
+      hasSignal: hasGyro || hasAccel || source === 'pointer'
+    };
+  }
+
+  function onStatusChange(cb) {
+    if (typeof cb !== 'function') return () => {};
+    listeners.add(cb);
+    return () => listeners.delete(cb);
   }
 
   return {
     start,
     stop,
+    recalibrate,
     isActive: () => active,
-    getSource: () => source
+    getSource: () => source,
+    getStatus,
+    onStatusChange
   };
 }
