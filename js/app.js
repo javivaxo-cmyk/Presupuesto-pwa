@@ -88,13 +88,12 @@ function showToast(message, isError = false) {
 }
 
 function applyTheme(theme) {
-  const resolved = theme === 'auto'
-    ? (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
-    : theme;
+  const resolved = ['aurora', 'ambar', 'glaciar'].includes(theme) ? theme : 'aurora';
   document.documentElement.setAttribute('data-theme', resolved);
   const metaTheme = document.getElementById('meta-theme-color');
   if (metaTheme) {
-    metaTheme.setAttribute('content', resolved === 'light' ? '#EDF7FA' : '#070E18');
+    const colorMap = { aurora: '#070B18', ambar: '#150F0B', glaciar: '#E3ECFA' };
+    metaTheme.setAttribute('content', colorMap[resolved] || '#070B18');
   }
 }
 
@@ -262,9 +261,9 @@ function renderSettingsBody() {
       <h3>Apariencia</h3>
       <div class="seg-control" style="width:100%;">
         ${[
-          ['dark', 'Terciopelo Oscuro'],
-          ['light', 'Terciopelo Claro'],
-          ['auto', 'Auto iOS']
+          ['aurora', 'Aurora'],
+          ['ambar', 'Ámbar'],
+          ['glaciar', 'Glaciar']
         ].map(([val, lbl]) => `
           <button type="button" class="seg-btn ${prefs.theme === val ? 'active' : ''}" data-theme-opt="${val}" style="flex:1;">${lbl}</button>
         `).join('')}
@@ -387,9 +386,6 @@ function bootstrap() {
   }
 
   applyTheme(appState.prefs.theme);
-  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-    if (appState.prefs.theme === 'auto') applyTheme('auto');
-  });
 
   const cached = loadCachedPayload();
   if (appState.config.mode === 'live' && cached?.payload) {

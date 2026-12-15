@@ -61,28 +61,52 @@ function renderQuincenaMoodFace(pctTope, capPct) {
   let moodKey = 'happy';
   let caption = 'En rango';
   let ariaText = `Estatus: En rango (${capPct}% del tope)`;
+  let faceSvg = `
+    <svg class="mood-face-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M19 28.5 Q23 23.2 27 28.5" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" />
+      <path d="M37 28.5 Q41 23.2 45 28.5" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" />
+      <circle class="mood-cheek" cx="16.5" cy="34.5" r="2.8" fill="currentColor" />
+      <circle class="mood-cheek" cx="47.5" cy="34.5" r="2.8" fill="currentColor" />
+      <path d="M21.5 37 Q32 47.5 42.5 37" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" />
+    </svg>
+  `;
 
   if (pctTope > 1) {
     moodKey = 'sad';
     caption = 'Excedido';
     ariaText = `Estatus: Tope excedido (${capPct}% del tope)`;
+    faceSvg = `
+      <svg class="mood-face-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M17.5 23.5 Q22.5 21 27 19.5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+        <path d="M46.5 23.5 Q41.5 21 37 19.5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+        <circle cx="23.5" cy="29.5" r="2.6" fill="currentColor" />
+        <circle cx="40.5" cy="29.5" r="2.6" fill="currentColor" />
+        <path d="M23 44 Q32 36 41 44" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" />
+        <path class="mood-tear" d="M48 26.5 C48 26.5 51.2 31 51.2 33 C51.2 34.7 49.8 36 48 36 C46.2 36 44.8 34.7 44.8 33 C44.8 31 48 26.5 48 26.5 Z" fill="currentColor" />
+      </svg>
+    `;
   } else if (pctTope >= 0.85) {
     moodKey = 'neutral';
     caption = 'Cerca';
     ariaText = `Estatus: Cerca del tope (${capPct}% del tope)`;
+    faceSvg = `
+      <svg class="mood-face-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M18 21.5 Q23 20 27.5 21.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+        <path d="M36.5 20.5 Q41 18 46 20.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+        <circle cx="23" cy="28.5" r="2.8" fill="currentColor" />
+        <circle cx="41" cy="28.5" r="2.8" fill="currentColor" />
+        <circle cx="22" cy="27.3" r="0.9" fill="#FFFFFF" opacity="0.7" />
+        <circle cx="40" cy="27.3" r="0.9" fill="#FFFFFF" opacity="0.7" />
+        <path d="M23.5 40.5 Q28 38.8 32 40.5 Q36 42.2 40.5 40.5" stroke="currentColor" stroke-width="3.1" stroke-linecap="round" />
+      </svg>
+    `;
   }
 
   return `
     <div class="velvet-mood-box mood-${moodKey}" role="img" aria-label="${escapeHtml(ariaText)}">
       <div class="velvet-mood-circle">
-        <img
-          class="velvet-plush-img"
-          src="./icons/mood-${moodKey}.png"
-          alt=""
-          width="76"
-          height="76"
-          decoding="async"
-        />
+        <span class="mood-led" aria-hidden="true"></span>
+        <span class="mood-glass-orb" aria-hidden="true">${faceSvg}</span>
       </div>
       <span class="velvet-mood-caption">${escapeHtml(caption)}</span>
     </div>
@@ -319,7 +343,7 @@ export function renderDashboardView(container, state, uiState, handlers) {
                   return `
                     <div class="mini-row" style="padding:6px 9px;font-size:12.5px;">
                       <div class="mini-row-left">
-                        <span class="status-dot ${subOk ? 'ok' : (subOtherQ ? 'danger' : 'pending')}" style="${subOtherQ ? 'background:var(--info);box-shadow:0 0 8px rgba(86,204,242,0.65);' : ''}"></span>
+                        <span class="status-dot ${subOk ? 'ok' : (subOtherQ ? 'info' : 'pending')}"></span>
                         <span>${escapeHtml(sub.nombre)} <span style="font-size:10.5px;color:var(--text-muted);">(${escapeHtml(formatQuincenaTag(sub.quincena))})</span></span>
                       </div>
                       <span class="tabular" style="font-weight:700;color:${rightColor};">${escapeHtml(rightTxt)}</span>
@@ -340,7 +364,7 @@ export function renderDashboardView(container, state, uiState, handlers) {
           return `
             <div class="mini-row">
               <div class="mini-row-left">
-                <span class="status-dot ${isOk ? 'ok' : (scheduledOtherQ ? 'danger' : 'pending')}" style="${scheduledOtherQ ? 'background:var(--info);box-shadow:0 0 8px rgba(86,204,242,0.65);' : ''}"></span>
+                <span class="status-dot ${isOk ? 'ok' : (scheduledOtherQ ? 'info' : 'pending')}"></span>
                 <div>
                   <strong>${escapeHtml(item.nombre)}</strong>
                   ${item.cadencia !== 'PER_ITEM' ? `<span class="q-tag">${escapeHtml(formatQuincenaTag(item.cadencia))}</span>` : ''}
@@ -502,7 +526,7 @@ export function renderDashboardView(container, state, uiState, handlers) {
                     return `
                       <div class="budget-sub-row">
                         <div class="budget-ledger-left">
-                          <span class="status-dot ${sDot === 'info' ? 'danger' : sDot}" style="${sDot === 'info' ? 'background:var(--info);box-shadow:0 0 8px rgba(86,204,242,0.65);' : ''}"></span>
+                          <span class="status-dot ${sDot}"></span>
                           <div style="min-width:0;">
                             <div class="budget-sub-name">
                               ${escapeHtml(sub.nombre)}

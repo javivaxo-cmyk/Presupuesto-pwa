@@ -118,7 +118,7 @@ export function renderCardsView(container, state) {
           <span>(-) Saldo total tarjetas a liquidar</span>
           <span class="tabular" style="color:var(--danger);">-${escapeHtml(formatMXN(tdc.saldoTotal))}</span>
         </div>
-        <div class="mini-row" style="border-color:rgba(45,212,191,0.36);background:linear-gradient(95deg, rgba(45,212,191,0.12), rgba(6,182,212,0.12));">
+        <div class="mini-row highlight-row">
           <span><strong>(=) Margen tras liquidar</strong></span>
           <span class="tabular" style="font-weight:800;color:${tdc.cobertura.cubreTotal ? 'var(--accent-bright)' : 'var(--danger)'};">
             ${escapeHtml(formatMXN(tdc.cobertura.margenTrasLiquidar))}

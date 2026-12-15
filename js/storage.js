@@ -66,7 +66,7 @@ export function loadPrefs() {
     const raw = localStorage.getItem(KEYS.PREFS);
     const parsed = raw ? JSON.parse(raw) : {};
     return {
-      theme: ['dark', 'light', 'auto'].includes(parsed.theme) ? parsed.theme : 'dark',
+      theme: ['aurora', 'ambar', 'glaciar'].includes(parsed.theme) ? parsed.theme : 'aurora',
       fixedSchedule: {
         ...DEFAULT_FIXED_SCHEDULE,
         ...(parsed.fixedSchedule || {})
@@ -80,7 +80,7 @@ export function loadPrefs() {
     };
   } catch {
     return {
-      theme: 'dark',
+      theme: 'aurora',
       fixedSchedule: { ...DEFAULT_FIXED_SCHEDULE },
       budgetSchedule: {},
       subscriptionSchedule: {}
